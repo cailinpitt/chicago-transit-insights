@@ -1,6 +1,7 @@
 const axios = require('axios');
 const { recordTrainObservations } = require('../shared/observations');
 const { withRetry } = require('../shared/retry');
+const { trackFetch } = require('../shared/feedFetches');
 const { findStationByDestination } = require('./findStation');
 const { chicagoWallTime } = require('../shared/chicagoTime');
 
@@ -98,10 +99,20 @@ function recoverUnpositionedTrain(train, stations) {
 async function getAllTrainPositions(lines = ALL_LINES, { includeApprox = false } = {}) {
   const { data } = await withRetry(
     () =>
-      axios.get(`${BASE}/ttpositions.aspx`, {
-        params: { key: process.env.CTA_TRAIN_KEY, rt: lines.join(','), outputType: 'JSON' },
-        timeout: 15000,
-      }),
+      trackFetch(
+        'train:positions',
+        () =>
+          axios.get(`${BASE}/ttpositions.aspx`, {
+            params: { key: process.env.CTA_TRAIN_KEY, rt: lines.join(','), outputType: 'JSON' },
+            timeout: 15000,
+          }),
+        {
+          check: (res) => {
+            const b = res?.data?.ctatt;
+            return b && b.errCd !== '0' ? `Train API error ${b.errCd}: ${b.errNm}` : null;
+          },
+        },
+      ),
     { label: 'CTA train positions' },
   );
   const body = data.ctatt;

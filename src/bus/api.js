@@ -1,17 +1,35 @@
 const axios = require('axios');
 const { recordBusObservations, getLatestBusSnapshot } = require('../shared/observations');
 const { withRetry } = require('../shared/retry');
+const { trackFetch } = require('../shared/feedFetches');
 const { chicagoWallTime } = require('../shared/chicagoTime');
 
 const BUS_BASE = 'https://www.ctabustracker.com/bustime/api/v3';
 
+function busTrackerError(res) {
+  const err = res?.data?.['bustime-response']?.error;
+  if (!err) return null;
+  const fatal = (Array.isArray(err) ? err : [err]).filter(
+    (e) => !/no data found/i.test(e.msg || ''),
+  );
+  return fatal.length > 0 ? fatal.map((e) => e.msg).join('; ') : null;
+}
+
 async function get(endpoint, params) {
+  // Each attempt is one Bus Tracker request against the daily key limit, so
+  // it's recorded inside the retry. Errors Bus Tracker returns in a 200 body
+  // (other than the benign "no data found") count as failures.
   const { data } = await withRetry(
     () =>
-      axios.get(`${BUS_BASE}/${endpoint}`, {
-        params: { key: process.env.CTA_BUS_KEY, format: 'json', ...params },
-        timeout: 15000,
-      }),
+      trackFetch(
+        `bus:${endpoint}`,
+        () =>
+          axios.get(`${BUS_BASE}/${endpoint}`, {
+            params: { key: process.env.CTA_BUS_KEY, format: 'json', ...params },
+            timeout: 15000,
+          }),
+        { check: busTrackerError },
+      ),
     { label: `CTA bus ${endpoint}` },
   );
   const body = data['bustime-response'];

@@ -1,6 +1,7 @@
 const axios = require('axios');
 const GtfsRt = require('gtfs-realtime-bindings');
 const { withRetry } = require('../shared/retry');
+const { trackFetch } = require('../shared/feedFetches');
 const { recordMetraObservations, recordMetraTripUpdates } = require('../shared/observations');
 
 // Metra GTFS-realtime feeds. Protocol Buffers (GTFS-rt v2.0), refreshed ~30s,
@@ -49,11 +50,13 @@ async function fetchFeed(path) {
   if (!process.env.METRA_API_KEY) throw new Error('METRA_API_KEY is not set');
   const { data } = await withRetry(
     () =>
-      axios.get(`${BASE}/${path}`, {
-        params: { api_token: process.env.METRA_API_KEY },
-        responseType: 'arraybuffer',
-        timeout: 15000,
-      }),
+      trackFetch(`metra:${path}`, () =>
+        axios.get(`${BASE}/${path}`, {
+          params: { api_token: process.env.METRA_API_KEY },
+          responseType: 'arraybuffer',
+          timeout: 15000,
+        }),
+      ),
     { label: `Metra ${path}` },
   );
   return FeedMessage.decode(new Uint8Array(data));

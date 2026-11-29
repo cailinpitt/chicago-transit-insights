@@ -312,6 +312,27 @@ function db() {
     CREATE INDEX IF NOT EXISTS idx_accessibility_active ON accessibility_outages(active);
     CREATE INDEX IF NOT EXISTS idx_accessibility_station ON accessibility_outages(station_slug);
     CREATE INDEX IF NOT EXISTS idx_accessibility_last_seen ON accessibility_outages(last_seen_ts);
+
+    -- Health history for bin/export-metrics.js (docs/MONITORING.md), 7-day
+    -- rolloff. One row per Bluesky post attempt (a rejected post leaves the job's
+    -- exit code at 0, so it is otherwise invisible) and one per upstream HTTP
+    -- attempt (an erroring feed and an empty one otherwise look the same; the
+    -- bus rows also count Bus Tracker calls against the daily key limit).
+    CREATE TABLE IF NOT EXISTS post_attempts (
+      ts INTEGER NOT NULL,
+      account TEXT,
+      ok INTEGER NOT NULL,
+      trimmed INTEGER NOT NULL DEFAULT 0,
+      error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_post_attempts_ts ON post_attempts(ts);
+    CREATE TABLE IF NOT EXISTS feed_fetches (
+      ts INTEGER NOT NULL,
+      feed TEXT NOT NULL,
+      ok INTEGER NOT NULL,
+      error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_feed_fetches_ts ON feed_fetches(ts);
   `);
 
   // Column migrations for DBs that predate the current schema.
@@ -611,6 +632,42 @@ function rolloffOld(now = Date.now()) {
   db()
     .prepare('DELETE FROM accessibility_outages WHERE active = 0 AND restored_ts < ?')
     .run(now - ACCESSIBILITY_ROLLOFF_MS);
+  // Health history (docs/MONITORING.md): only the trailing day is reported.
+  db()
+    .prepare('DELETE FROM post_attempts WHERE ts < ?')
+    .run(now - 7 * DAY_MS);
+  db()
+    .prepare('DELETE FROM feed_fetches WHERE ts < ?')
+    .run(now - 7 * DAY_MS);
+}
+
+// Health history writers (docs/MONITORING.md). Never throw: a monitoring write
+// must not break a post or a fetch. Error text is capped so a huge upstream
+// body can't bloat the table.
+function recordPostAttempt({ account, ok, trimmed = false, error = null }, now = Date.now()) {
+  try {
+    db()
+      .prepare('INSERT INTO post_attempts (ts, account, ok, trimmed, error) VALUES (?, ?, ?, ?, ?)')
+      .run(
+        now,
+        account || null,
+        ok ? 1 : 0,
+        trimmed ? 1 : 0,
+        error ? String(error).slice(0, 300) : null,
+      );
+  } catch (e) {
+    console.warn(`recordPostAttempt failed: ${e.message}`);
+  }
+}
+
+function recordFeedFetch({ feed, ok, error = null }, now = Date.now()) {
+  try {
+    db()
+      .prepare('INSERT INTO feed_fetches (ts, feed, ok, error) VALUES (?, ?, ?, ?)')
+      .run(now, feed, ok ? 1 : 0, error ? String(error).slice(0, 300) : null);
+  } catch (e) {
+    console.warn(`recordFeedFetch failed: ${e.message}`);
+  }
 }
 
 const fin = (v) => (Number.isFinite(v) ? v : null);
@@ -2281,6 +2338,8 @@ function findRelatedAnalyticsPosts({ kind, routes, sinceTs, untilTs, excludeSour
 }
 
 module.exports = {
+  recordPostAttempt,
+  recordFeedFetch,
   rolloffOld,
   recordBunching,
   recentCrossBunchMemberIds,

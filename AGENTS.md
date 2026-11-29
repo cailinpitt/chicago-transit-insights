@@ -166,6 +166,7 @@ Four cases (pulse-first/CTA-first/pulse-only/CTA-only) detailed in
 | Editing… | Start here |
 |---|---|
 | Cron schedule / cadence | `cron/crontab.txt` |
+| Health metrics / Grafana dashboard | `src/shared/metrics.js`, `bin/export-metrics.js`, job status in `bin/cron-run.sh`, `docs/MONITORING.md` |
 | DB schema, cooldown helpers, callouts | `src/shared/history.js` |
 | Observation reads/writes | `src/shared/observations.js` |
 | Cooldown acquire / race | `src/shared/state.js`, `src/shared/postDetection.js` |

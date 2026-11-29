@@ -1,0 +1,357 @@
+// Health metrics for the Grafana Cloud dashboard (bin/export-metrics.js).
+//
+// Same metric schema as atlanta-transit-insights (src/marta/metrics.js) under a
+// `cta_` prefix, so one dashboard generator serves both. Every query is a cheap
+// read (indexed MAX/COUNT over short windows): the exporter runs every minute
+// beside the observers. Points are { name, labels, value }, rendered as Influx
+// line protocol, which Grafana Cloud's Prometheus accepts at
+// /api/v1/push/influx/write. See docs/MONITORING.md.
+
+const PREFIX = 'cta';
+const MIN_MS = 60 * 1000;
+const HOUR_MS = 60 * MIN_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+const m = (name) => `${PREFIX}_${name}`;
+
+function point(name, value, labels = {}) {
+  return Number.isFinite(value) ? { name: m(name), labels, value } : null;
+}
+
+function tableExists(db, name) {
+  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+}
+
+// --- Feeds: freshness, volume, poll density, routes seen ---
+//
+// observations holds every mode (kind = bus/train/metra; ~2M bus rows a day).
+// Freshness is read from a 2h window via the bare-ts index, so a feed dark for
+// longer simply stops reporting age (the dashboard shows "no data", which is
+// the alarm).
+function feedMetrics(db, now) {
+  const out = [];
+  if (tableExists(db, 'observations')) {
+    // Force the bare-ts index: with GROUP BY kind the planner otherwise scans
+    // the whole (kind, route, ts) index (~3s per query on ~30M rows vs ~20ms).
+    const hasTsIndex = !!db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_obs_ts'")
+      .get();
+    const obs = hasTsIndex ? 'observations INDEXED BY idx_obs_ts' : 'observations';
+    const latest = db
+      .prepare(`SELECT kind, MAX(ts) AS ts FROM ${obs} WHERE ts >= ? GROUP BY kind`)
+      .all(now - 2 * HOUR_MS);
+    for (const { kind, ts } of latest) {
+      const labels = { feed: kind };
+      out.push(point('feed_last_observation_age_seconds', (now - ts) / 1000, labels));
+      out.push(
+        point(
+          'feed_vehicles_last_poll',
+          db.prepare(`SELECT COUNT(*) AS n FROM ${obs} WHERE ts = ? AND kind = ?`).get(ts, kind).n,
+          labels,
+        ),
+      );
+    }
+    for (const r of db
+      .prepare(`SELECT kind, COUNT(DISTINCT ts) AS polls FROM ${obs} WHERE ts >= ? GROUP BY kind`)
+      .all(now - 10 * MIN_MS))
+      out.push(point('feed_polls_10m', r.polls, { feed: r.kind }));
+    for (const r of db
+      .prepare(`SELECT kind, COUNT(DISTINCT route) AS n FROM ${obs} WHERE ts >= ? GROUP BY kind`)
+      .all(now - 15 * MIN_MS))
+      out.push(point('routes_seen_15m', r.n, { feed: r.kind }));
+    // Retention: positions older than the 14-day hot window should be gone once
+    // export-positions archives them. A growing value means the rolloff stalled.
+    const oldest = db.prepare('SELECT MIN(ts) AS ts FROM observations').get().ts;
+    if (oldest != null)
+      out.push(
+        point('feed_oldest_row_age_seconds', (now - oldest) / 1000, { feed: 'observations' }),
+      );
+  }
+  if (tableExists(db, 'metra_trip_updates')) {
+    const labels = { feed: 'metra-tripupdates' };
+    // Separate MIN and MAX: SQLite only answers a lone MIN or MAX from the index.
+    const r = {
+      hi: db.prepare('SELECT MAX(ts) AS v FROM metra_trip_updates').get().v,
+      lo: db.prepare('SELECT MIN(ts) AS v FROM metra_trip_updates').get().v,
+    };
+    if (r.hi != null) {
+      out.push(point('feed_last_observation_age_seconds', (now - r.hi) / 1000, labels));
+      out.push(point('feed_oldest_row_age_seconds', (now - r.lo) / 1000, labels));
+      out.push(
+        point(
+          'feed_polls_10m',
+          db
+            .prepare('SELECT COUNT(DISTINCT ts) AS n FROM metra_trip_updates WHERE ts >= ?')
+            .get(now - 10 * MIN_MS).n,
+          labels,
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+// Upstream HTTP attempts per feed (feed_fetches, from src/shared/feedFetches.js
+// in the bus/train/metra API clients).
+function feedFetchMetrics(db, now) {
+  if (!tableExists(db, 'feed_fetches')) return [];
+  const out = [];
+  for (const [window, ms] of [
+    ['10m', 10 * MIN_MS],
+    ['24h', DAY_MS],
+  ]) {
+    for (const r of db
+      .prepare(
+        'SELECT feed, SUM(ok) AS ok, SUM(1 - ok) AS failed FROM feed_fetches WHERE ts >= ? GROUP BY feed',
+      )
+      .all(now - ms)) {
+      out.push(point(`feed_fetches_${window}`, r.ok, { feed: r.feed, result: 'ok' }));
+      out.push(point(`feed_fetches_${window}`, r.failed, { feed: r.feed, result: 'error' }));
+    }
+  }
+  for (const r of db
+    .prepare('SELECT feed, MAX(ts) AS ts FROM feed_fetches WHERE ok = 1 GROUP BY feed')
+    .all())
+    out.push(point('feed_last_ok_fetch_age_seconds', (now - r.ts) / 1000, { feed: r.feed }));
+  return out;
+}
+
+// Bluesky post outcomes per account (post_attempts, from sendPost in
+// src/shared/bluesky.js). A rejected post leaves the job's exit code at 0, so
+// this is the only place a failing account shows up.
+function postMetrics(db, now) {
+  if (!tableExists(db, 'post_attempts')) return [];
+  const out = [];
+  for (const r of db
+    .prepare(
+      `SELECT COALESCE(account, 'unknown') AS account, SUM(ok) AS ok, SUM(1 - ok) AS failed,
+              SUM(trimmed) AS trimmed
+       FROM post_attempts WHERE ts >= ? GROUP BY 1`,
+    )
+    .all(now - DAY_MS)) {
+    const labels = { account: r.account };
+    out.push(point('posts_24h', r.ok, { ...labels, result: 'ok' }));
+    out.push(point('posts_24h', r.failed, { ...labels, result: 'failed' }));
+    out.push(point('posts_trimmed_24h', r.trimmed, labels));
+  }
+  for (const r of db
+    .prepare(
+      `SELECT COALESCE(account, 'unknown') AS account, MAX(ts) AS ts FROM post_attempts
+       WHERE ok = 1 GROUP BY 1`,
+    )
+    .all())
+    out.push(point('post_last_ok_age_seconds', (now - r.ts) / 1000, { account: r.account }));
+  return out;
+}
+
+// --- Detector output in the trailing 24h ---
+function detectionMetrics(db, now) {
+  const since = now - DAY_MS;
+  const out = [];
+  if (tableExists(db, 'meta_signals'))
+    for (const r of db
+      .prepare(
+        'SELECT kind, source, COUNT(*) AS n FROM meta_signals WHERE ts >= ? GROUP BY kind, source',
+      )
+      .all(since))
+      out.push(point('detections_24h', r.n, { kind: r.kind, detector: r.source }));
+  if (tableExists(db, 'disruption_events'))
+    for (const r of db
+      .prepare(
+        `SELECT kind, source, COUNT(*) AS n FROM disruption_events
+         WHERE ts >= ? AND (posted = 1 OR source = 'observed-clear') GROUP BY kind, source`,
+      )
+      .all(since))
+      out.push(point('disruption_events_24h', r.n, { kind: r.kind, source: r.source }));
+  if (tableExists(db, 'alert_posts')) {
+    for (const r of db
+      .prepare('SELECT kind, COUNT(*) AS n FROM alert_posts WHERE first_seen_ts >= ? GROUP BY kind')
+      .all(since))
+      out.push(point('official_alerts_new_24h', r.n, { kind: r.kind }));
+    for (const r of db
+      .prepare('SELECT kind, MAX(last_seen_ts) AS ts FROM alert_posts GROUP BY kind')
+      .all())
+      if (r.ts != null)
+        out.push(
+          point('official_alerts_last_seen_age_seconds', (now - r.ts) / 1000, { kind: r.kind }),
+        );
+  }
+  return out;
+}
+
+// --- Incident lifecycles: what's open, for how long, how long closed ones took ---
+//
+// Bot incidents (roundup / silence) normally close within minutes to a few
+// hours; one open for a day is almost certainly stuck. Official alerts run for
+// months (long reroutes), so for them the stuck signal is "open but gone from
+// the agency feed", not age. CTA's gap/ghost/bunching events carry no
+// resolution, so they have no lifecycle to measure.
+
+const AGE_BUCKETS = [
+  ['lt1h', 3600],
+  ['1h-6h', 6 * 3600],
+  ['6h-24h', 24 * 3600],
+  ['1d-7d', 7 * 24 * 3600],
+  ['gt7d', Infinity],
+];
+
+// Posted silences (thin-gap / pulse) with their resolution: the first
+// observed-clear on that line at or after the firing. Metra's
+// cancellation/delay disruptions use their own lifecycle and aren't included.
+const SILENCE_SQL = `
+  SELECT d.kind AS kind, d.ts AS opened,
+         (SELECT MIN(c.ts) FROM disruption_events c
+            WHERE c.kind = d.kind AND c.source = 'observed-clear'
+              AND c.line = d.line AND c.ts >= d.ts) AS resolved
+  FROM disruption_events d
+  WHERE d.source IN ('observed-thin', 'observed', 'observed-held')
+    AND d.posted = 1 AND d.post_uri IS NOT NULL`;
+
+const INCIDENT_SOURCES = [
+  { type: 'silence', table: 'disruption_events', sql: SILENCE_SQL },
+  {
+    type: 'roundup',
+    table: 'roundup_anchors',
+    sql: 'SELECT kind, ts AS opened, resolved_ts AS resolved FROM roundup_anchors WHERE post_uri IS NOT NULL',
+  },
+  {
+    type: 'official-alert',
+    table: 'alert_posts',
+    sql: 'SELECT kind, first_seen_ts AS opened, resolved_ts AS resolved FROM alert_posts',
+  },
+];
+
+function quantile(sorted, q) {
+  if (sorted.length === 0) return null;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1));
+  return sorted[idx];
+}
+
+function incidentMetrics(db, now) {
+  const out = [];
+  for (const { type, table, sql } of INCIDENT_SOURCES) {
+    if (!tableExists(db, table)) continue;
+    const labels = { type };
+    const ages = db
+      .prepare(`SELECT opened FROM (${sql}) WHERE resolved IS NULL`)
+      .all()
+      .map((r) => (now - r.opened) / 1000)
+      .filter(Number.isFinite);
+    out.push(point('open_incidents', ages.length, labels));
+    for (let b = 0; b < AGE_BUCKETS.length; b++) {
+      const lo = b === 0 ? -Infinity : AGE_BUCKETS[b - 1][1];
+      const [name, hi] = AGE_BUCKETS[b];
+      out.push(
+        point('open_incidents_by_age', ages.filter((a) => a >= lo && a < hi).length, {
+          ...labels,
+          age: name,
+        }),
+      );
+    }
+    if (ages.length > 0)
+      out.push(point('open_incident_oldest_age_seconds', Math.max(...ages), labels));
+
+    const durations = db
+      .prepare(
+        `SELECT resolved - opened AS d FROM (${sql}) WHERE resolved >= ? AND resolved >= opened`,
+      )
+      .all(now - DAY_MS)
+      .map((r) => r.d / 1000)
+      .sort((a, b) => a - b);
+    out.push(point('resolved_incidents_24h', durations.length, labels));
+    if (durations.length > 0) {
+      for (const [stat, v] of [
+        ['p50', quantile(durations, 0.5)],
+        ['p90', quantile(durations, 0.9)],
+        ['max', durations[durations.length - 1]],
+      ])
+        out.push(point('resolved_incident_duration_seconds', v, { ...labels, stat }));
+    }
+  }
+  // Official alerts still open here but missing from the agency feed: each
+  // alerts job refreshes last_seen_ts every ~2 min while an alert is listed,
+  // then resolves it after a few misses. Open + unseen for 10+ min means that
+  // clear never happened. Per kind, since bus/train/metra are separate jobs.
+  if (tableExists(db, 'alert_posts'))
+    for (const kind of ['bus', 'train', 'metra'])
+      out.push(
+        point(
+          'official_alerts_open_not_in_feed',
+          db
+            .prepare(
+              'SELECT COUNT(*) AS n FROM alert_posts WHERE kind = ? AND resolved_ts IS NULL AND last_seen_ts < ?',
+            )
+            .get(kind, now - 10 * MIN_MS).n,
+          { kind },
+        ),
+      );
+  if (tableExists(db, 'accessibility_outages')) {
+    const r = db
+      .prepare(
+        'SELECT COUNT(*) AS n, MAX(last_seen_ts) AS ts FROM accessibility_outages WHERE active = 1',
+      )
+      .get();
+    out.push(point('accessibility_active_outages', r.n));
+    if (r.ts != null) out.push(point('accessibility_last_seen_age_seconds', (now - r.ts) / 1000));
+  }
+  return out;
+}
+
+// --- Cron jobs, from the status files bin/cron-run.sh writes ---
+//
+// statuses: [{ job, lastStart, lastEnd, lastExit, lastSuccess, lastSkip }] in
+// epoch seconds (any may be null).
+function jobMetrics(statuses) {
+  const out = [];
+  for (const s of statuses) {
+    const labels = { job: s.job };
+    out.push(point('job_last_end_timestamp_seconds', s.lastEnd, labels));
+    out.push(point('job_last_exit_code', s.lastExit, labels));
+    if (Number.isFinite(s.lastStart) && Number.isFinite(s.lastEnd))
+      out.push(point('job_last_duration_seconds', s.lastEnd - s.lastStart, labels));
+    out.push(point('job_last_success_timestamp_seconds', s.lastSuccess, labels));
+    out.push(point('job_last_skip_timestamp_seconds', s.lastSkip, labels));
+  }
+  return out;
+}
+
+// --- Line protocol ---
+
+function escapeTag(v) {
+  return String(v).replace(/[,= \\]/g, (c) => `\\${c}`);
+}
+
+function toLineProtocol(points, nowMs) {
+  const ts = `${Math.floor(nowMs)}000000`; // ns
+  return points
+    .filter(Boolean)
+    .map((p) => {
+      const tags = Object.entries(p.labels || {})
+        .filter(([, v]) => v != null && v !== '')
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([k, v]) => `,${escapeTag(k)}=${escapeTag(v)}`)
+        .join('');
+      return `${p.name}${tags} value=${p.value} ${ts}`;
+    })
+    .join('\n');
+}
+
+function collectDbMetrics(db, { now = Date.now() } = {}) {
+  return [
+    ...feedMetrics(db, now),
+    ...feedFetchMetrics(db, now),
+    ...postMetrics(db, now),
+    ...detectionMetrics(db, now),
+    ...incidentMetrics(db, now),
+  ].filter(Boolean);
+}
+
+module.exports = {
+  PREFIX,
+  AGE_BUCKETS,
+  point,
+  collectDbMetrics,
+  jobMetrics,
+  toLineProtocol,
+  escapeTag,
+};

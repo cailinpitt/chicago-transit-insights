@@ -119,6 +119,10 @@ sudo scripts/install-logrotate.sh
 
 The installer detects the owner of the local `cron/` directory and substitutes `CRON_LOG_DIR` / `SU_USER` / `SU_GROUP` placeholders before writing to `/etc/logrotate.d/cta-insights`, then validates the result with `logrotate -d`. The system's daily logrotate timer picks it up overnight; the `su` directive is required because the cron log directory isn't root-owned.
 
+### Monitoring
+
+Health metrics (feed freshness and fetch errors, Bus Tracker calls against the daily key limit, Bluesky post outcomes, open-incident ages and resolve times, per-job status, host) are pushed to Grafana Cloud every minute by `bin/export-metrics.js`; see [docs/MONITORING.md](docs/MONITORING.md).
+
 ## Scripts reference
 
 All bin scripts accept `--dry-run` (writes image under `assets/` instead of posting). Recap scripts additionally accept `--window week|month` (default `month`).

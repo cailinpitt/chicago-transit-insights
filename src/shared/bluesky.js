@@ -96,10 +96,23 @@ function transitChicagoFacets(text) {
   ];
 }
 
-// Every post goes through here, so text never exceeds Bluesky's 300-grapheme
+// Records each attempt in post_attempts for the health dashboard
+// (docs/MONITORING.md). Only logged-in agents are recorded: test doubles have no
+// session, so tests never open the real history DB.
+function recordAttempt(agent, attempt) {
+  if (!agent?.session) return;
+  require('./history').recordPostAttempt({
+    account: agent.session.handle || agent.session.did || null,
+    ...attempt,
+  });
+}
+
+// Every post goes through here. (1) Text never exceeds Bluesky's 300-grapheme
 // cap: builders shed optional parts themselves, and anything still too long is
-// trimmed (logged) rather than rejected. `buildFacets` runs on the final text;
-// `buildEmbed` builds the embed (blob uploads etc.) just before posting.
+// trimmed (logged) rather than rejected. (2) Each attempt, including
+// upload/embed failures, is recorded for the health dashboard; errors still
+// propagate. `buildFacets` runs on the final text; `buildEmbed` builds the
+// embed (blob uploads etc.) just before posting.
 async function sendPost(
   agent,
   rawText,
@@ -111,14 +124,21 @@ async function sendPost(
     console.warn(
       `bluesky: post text was ${graphemeLength(rawText)} graphemes (max ${POST_MAX_CHARS}); trimmed`,
     );
-  const embed = buildEmbed ? await buildEmbed() : null;
-  const facets = buildFacets ? buildFacets(text) : undefined;
-  const result = await agent.post({
-    text,
-    ...(replyRef && { reply: replyRef }),
-    ...(facets && { facets }),
-    ...(embed && { embed }),
-  });
+  let result;
+  try {
+    const embed = buildEmbed ? await buildEmbed() : null;
+    const facets = buildFacets ? buildFacets(text) : undefined;
+    result = await agent.post({
+      text,
+      ...(replyRef && { reply: replyRef }),
+      ...(facets && { facets }),
+      ...(embed && { embed }),
+    });
+  } catch (e) {
+    recordAttempt(agent, { ok: false, trimmed, error: e.message });
+    throw e;
+  }
+  recordAttempt(agent, { ok: true, trimmed });
   markWebPushPending();
   return { url: postUrl(result), uri: result.uri, cid: result.cid };
 }

@@ -147,6 +147,13 @@ R=/path/to/cta-insights/bin/cron-run.sh
 # See docs/POSITIONS.md.
 40      2  *  *  *   $R export-positions bin/export-positions.js
 
+# --- Monitoring ---
+# Health metrics -> Grafana Cloud Prometheus (feed freshness, fetch errors and
+# Bus Tracker calls, posting, incident lifecycles, job status, host). Every
+# minute; read-only DB queries + two HEADs + one small POST, no CTA API calls.
+# No-op until GRAFANA_METRICS_* are set in .env. See docs/MONITORING.md.
+*       *  *  *  *   $R export-metrics   bin/export-metrics.js
+
 # --- Backups ---
 # Off-box backup of state/history.sqlite to Cloudflare R2. Standalone shell
 # script (not via cron-run.sh, which is node-only); see docs/BACKUPS.md. The
