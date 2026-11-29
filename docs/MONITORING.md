@@ -8,7 +8,9 @@ never clears, or a job that stops running all leave exit codes and freshness
 checks green.
 
 The metric schema matches atlanta-transit-insights (`marta_` prefix there,
-`cta_` here), so both dashboards come from one generator.
+`cta_` here), so both dashboards come from one generator:
+`scripts/grafana/build-dashboard.py` in that repo (`... cta out.json`). Edit
+the generator, not the Grafana UI; publishing overwrites the dashboard.
 
 ## How it works
 
