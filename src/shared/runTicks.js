@@ -1,7 +1,7 @@
 // Cron's minimum granularity is 1 minute, so sub-minute observers run several
 // ticks per firing. Ticks are spaced start-to-start so a slow tick doesn't push
 // later ones late. A failed tick doesn't skip the rest, but the run still
-// rejects so cron/healthchecks see the failure.
+// rejects so cron-run.sh records the failure.
 
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

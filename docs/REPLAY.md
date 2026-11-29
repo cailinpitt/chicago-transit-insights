@@ -127,8 +127,7 @@ manifest to active + newly-resolved incidents, so Class-A op churn stays tiny.
 `9-59/15` via `bin/cron-run.sh` (see `cron/crontab.txt`) — offset to `:09` so it
 runs after the `:00/:15` `push-web-data.sh` refreshes `tmp/web-data/alerts.json`.
 Reuses the existing **`r2web`** rclone remote (same as the data push / backups)
-— no new credentials. healthchecks.io ping comes from `cron-run.sh` under the
-`export-event-tracks` slug.
+— no new credentials.
 
 ## Dev / validation
 

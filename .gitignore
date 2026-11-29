@@ -2,9 +2,9 @@ node_modules/
 .env
 .env.*
 !.env.example
-cron/healthchecks.env
-cron/healthchecks.env.*
-!cron/healthchecks.env.example
+# Legacy healthchecks.io config (removed). Kept ignored while an old key file
+# may still sit on a server.
+cron/healthchecks.env*
 assets/
 /data/
 /state/
