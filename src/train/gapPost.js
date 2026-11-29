@@ -1,6 +1,7 @@
 const { LINE_NAMES, shortStationName } = require('./api');
 const { formatCallouts } = require('../shared/history');
 const { formatMinutes, elapsedMinutesLabel, formatDistance } = require('../shared/format');
+const { firstThatFits } = require('../shared/post');
 
 function buildPostText(gap, callouts = []) {
   const lineName = LINE_NAMES[gap.line];
@@ -32,9 +33,14 @@ function buildPostText(gap, callouts = []) {
   // span actually measures the distance between the two trains bracketing the
   // stretch. Tilde on the modeled span: it's a distance/speed estimate, not a
   // measured ETA (see docs/GAPS.md). The schedule headway stays bare — a lookup.
-  const base = `🕳️ ${lineName} Line — to ${dest}\n\nNo trains${whereClause} — a ~${formatMinutes(gap.gapMin)} gap, scheduled every ${formatMinutes(gap.expectedMin)}${runsLine}`;
   const tail = formatCallouts(callouts);
-  return tail ? `${base}\n\n${tail}` : base;
+  const compose = ({ runs = runsLine, extra = tail } = {}) => {
+    const base = `🕳️ ${lineName} Line — to ${dest}\n\nNo trains${whereClause} — a ~${formatMinutes(gap.gapMin)} gap, scheduled every ${formatMinutes(gap.expectedMin)}${runs}`;
+    return extra ? `${base}\n\n${extra}` : base;
+  };
+  // Bluesky caps posts at 300 graphemes; parallel to the bus builder, shed
+  // optional detail rather than have the post rejected.
+  return firstThatFits([compose(), compose({ runs: '' }), compose({ runs: '', extra: '' })]);
 }
 
 function buildAltText(gap) {

@@ -76,4 +76,37 @@ function buildRollupThread(header, lines, { footer = null, maxChars = POST_MAX_C
   return posts;
 }
 
-module.exports = { buildRollupPost, buildRollupThread, POST_MAX_CHARS, graphemeLength };
+// First candidate that fits, for builders that degrade by dropping optional
+// parts (most complete first). If none fits, the last one is trimmed.
+function firstThatFits(candidates, maxChars = POST_MAX_CHARS) {
+  const list = candidates.filter((c) => typeof c === 'string' && c.length > 0);
+  for (const c of list) if (graphemeLength(c) <= maxChars) return c;
+  return trimToLimit(list[list.length - 1] || '', maxChars);
+}
+
+// Last-resort cap: cut at a grapheme boundary and end with "…". Never leaves a
+// half link (the facet would point at a broken URL): a trailing partial URL
+// token is dropped whole.
+function trimToLimit(text, maxChars = POST_MAX_CHARS) {
+  if (graphemeLength(text) <= maxChars) return text;
+  let out = '';
+  let n = 0;
+  for (const { segment } of _segmenter.segment(text)) {
+    if (n >= maxChars - 1) break;
+    out += segment;
+    n++;
+  }
+  const tokenStart = Math.max(out.lastIndexOf(' '), out.lastIndexOf('\n')) + 1;
+  if (/^(https?:\/\/|[a-z0-9-]+\.(app|com)\b)/i.test(out.slice(tokenStart)))
+    out = out.slice(0, tokenStart);
+  return `${out.trimEnd()}…`;
+}
+
+module.exports = {
+  buildRollupPost,
+  buildRollupThread,
+  firstThatFits,
+  trimToLimit,
+  POST_MAX_CHARS,
+  graphemeLength,
+};

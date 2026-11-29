@@ -6,6 +6,7 @@ const {
   formatDistance,
   formatDeviation,
 } = require('../shared/format');
+const { firstThatFits } = require('../shared/post');
 
 function routeTitle(route) {
   const name = routeNames[route];
@@ -39,6 +40,8 @@ function buildPostText(gap, pattern, stop, callouts = [], opts = {}) {
   if (before && after) whereClause = ` between ${before} and ${after}`;
   else if (before || after) whereClause = ` past ${before || after}`;
   else if (mid) whereClause = ` near ${mid}`;
+  // Shorter fallback for long stop names: one stop instead of two.
+  const shortWhere = mid ? ` near ${mid}` : before || after ? ` past ${before || after}` : '';
   // When the gap dwarfs the headway yet the next-up bus is close to schedule,
   // the wait isn't a late bus — it's the trips that should run between these two
   // buses not being on the street (cancelled / short-turned / never dispatched).
@@ -58,9 +61,26 @@ function buildPostText(gap, pattern, stop, callouts = [], opts = {}) {
   // older phrasing read as "N minutes since a bus was here," but the span
   // measures the distance between the two buses bracketing the stretch. Tilde:
   // a distance/speed estimate, not a measured ETA.
-  const base = `🕳️ ${routeTitle(gap.route)} — ${pattern.direction}\n\nNo buses${whereClause} — a ~${formatMinutes(gap.gapMin)} gap, scheduled around every ${formatMinutes(gap.expectedMin)} this hour${busesLine}${missingLine}`;
   const tail = formatCallouts(callouts);
-  return tail ? `${base}\n\n${tail}` : base;
+  const compose = ({
+    at = whereClause,
+    buses = busesLine,
+    missing = missingLine,
+    extra = tail,
+  } = {}) => {
+    const base = `🕳️ ${routeTitle(gap.route)} — ${pattern.direction}\n\nNo buses${at} — a ~${formatMinutes(gap.gapMin)} gap, scheduled around every ${formatMinutes(gap.expectedMin)} this hour${buses}${missing}`;
+    return extra ? `${base}\n\n${extra}` : base;
+  };
+  // Bluesky caps posts at 300 graphemes. Shed optional detail, least important
+  // first, rather than have the post rejected (bus-gaps lost ~15 posts/day to
+  // this before).
+  return firstThatFits([
+    compose(),
+    compose({ missing: '' }),
+    compose({ missing: '', buses: '' }),
+    compose({ missing: '', buses: '', at: shortWhere }),
+    compose({ missing: '', buses: '', at: shortWhere, extra: '' }),
+  ]);
 }
 
 function buildAltText(gap, pattern, stop) {
