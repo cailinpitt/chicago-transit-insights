@@ -66,6 +66,25 @@ test('feed metrics per observation kind, plus Metra trip updates', () => {
   );
 });
 
+test('train polls are multi-line snapshots, not single-line video/speedmap writes', () => {
+  const db = freshDb();
+  const ins = db.prepare(
+    'INSERT INTO observations (ts, kind, route, vehicle_id) VALUES (?, ?, ?, ?)',
+  );
+  for (const t of [NOW - 61_000, NOW - 31_000]) {
+    for (let i = 0; i < 6; i++) ins.run(t, 'train', i < 3 ? 'red' : 'blue', `full${i}`);
+  }
+  // A Purple-only poll a second after the full one, and a Red-only one before.
+  ins.run(NOW - 30_000, 'train', 'p', 'p1');
+  ins.run(NOW - 30_000, 'train', 'p', 'p2');
+  ins.run(NOW - 45_000, 'train', 'red', 'r1');
+
+  const pts = collectDbMetrics(db, { now: NOW });
+  assert.equal(find(pts, 'feed_vehicles_last_poll', { feed: 'train' }).value, 6);
+  assert.equal(find(pts, 'feed_polls_10m', { feed: 'train' }).value, 2);
+  assert.equal(find(pts, 'feed_last_observation_age_seconds', { feed: 'train' }).value, 30);
+});
+
 test('fetch outcomes per feed over 10 min and 24h (Bus Tracker usage)', () => {
   const db = freshDb();
   const f = db.prepare('INSERT INTO feed_fetches VALUES (?, ?, ?, ?)');

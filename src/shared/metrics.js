@@ -28,6 +28,14 @@ function tableExists(db, name) {
 // Freshness is read from a 2h window via the bare-ts index, so a feed dark for
 // longer simply stops reporting age (the dashboard shows "no data", which is
 // the alarm).
+// Train positions are written by every train job, not only observe-trains: the
+// video and speedmap jobs poll a single line (getAllTrainPositions([line])) and
+// store those rows too. Counting rows at the newest ts reported whichever job
+// wrote last (13 Purple Line trains a second after a 100-train full poll), so a
+// train poll is a snapshot of more than one line. The owl network is still
+// Red + Blue.
+const pollFilter = (kind) => (kind === 'train' ? 'COUNT(DISTINCT route) > 1' : '1');
+
 function feedMetrics(db, now) {
   const out = [];
   if (tableExists(db, 'observations')) {
@@ -43,18 +51,21 @@ function feedMetrics(db, now) {
     for (const { kind, ts } of latest) {
       const labels = { feed: kind };
       out.push(point('feed_last_observation_age_seconds', (now - ts) / 1000, labels));
-      out.push(
-        point(
-          'feed_vehicles_last_poll',
-          db.prepare(`SELECT COUNT(*) AS n FROM ${obs} WHERE ts = ? AND kind = ?`).get(ts, kind).n,
-          labels,
-        ),
-      );
+      const poll = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM ${obs} WHERE ts >= ? AND kind = ?
+           GROUP BY ts HAVING ${pollFilter(kind)} ORDER BY ts DESC LIMIT 1`,
+        )
+        .get(now - 10 * MIN_MS, kind);
+      if (poll) out.push(point('feed_vehicles_last_poll', poll.n, labels));
+      const { polls } = db
+        .prepare(
+          `SELECT COUNT(*) AS polls FROM (SELECT ts FROM ${obs} WHERE ts >= ? AND kind = ?
+           GROUP BY ts HAVING ${pollFilter(kind)})`,
+        )
+        .get(now - 10 * MIN_MS, kind);
+      if (polls > 0) out.push(point('feed_polls_10m', polls, labels));
     }
-    for (const r of db
-      .prepare(`SELECT kind, COUNT(DISTINCT ts) AS polls FROM ${obs} WHERE ts >= ? GROUP BY kind`)
-      .all(now - 10 * MIN_MS))
-      out.push(point('feed_polls_10m', r.polls, { feed: r.kind }));
     for (const r of db
       .prepare(`SELECT kind, COUNT(DISTINCT route) AS n FROM ${obs} WHERE ts >= ? GROUP BY kind`)
       .all(now - 15 * MIN_MS))
