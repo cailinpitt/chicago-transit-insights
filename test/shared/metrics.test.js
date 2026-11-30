@@ -85,6 +85,35 @@ test('train polls are multi-line snapshots, not single-line video/speedmap write
   assert.equal(find(pts, 'feed_last_observation_age_seconds', { feed: 'train' }).value, 30);
 });
 
+test('vehicles per route in the latest poll, with recently seen routes at 0', () => {
+  const db = freshDb();
+  const ins = db.prepare(
+    'INSERT INTO observations (ts, kind, route, vehicle_id) VALUES (?, ?, ?, ?)',
+  );
+  ins.run(NOW - 40 * MIN, 'bus', '49', '9'); // seen this hour, gone now
+  ins.run(NOW - MIN, 'bus', '22', '1');
+  ins.run(NOW - MIN, 'bus', '22', '2');
+  ins.run(NOW - 120 * MIN, 'bus', '8', '3'); // not seen this hour: no series
+  for (const [line, rn] of [
+    ['red', '801'],
+    ['red', '802'],
+    ['brn', '401'],
+  ])
+    ins.run(NOW - 30_000, 'train', line, rn);
+  ins.run(NOW - 20_000, 'train', 'p', '501'); // single-line write, not a poll
+
+  const pts = collectDbMetrics(db, { now: NOW });
+  const by = (feed, route) => find(pts, 'vehicles_by_route', { feed, route });
+  assert.equal(by('bus', '22').value, 2);
+  assert.equal(by('bus', '22').labels.name, '22 Clark');
+  assert.equal(by('bus', '49').value, 0);
+  assert.equal(by('bus', '8'), undefined);
+  assert.equal(by('train', 'red').value, 2);
+  assert.equal(by('train', 'red').labels.name, 'Red');
+  assert.equal(by('train', 'brn').value, 1);
+  assert.equal(by('train', 'p').value, 0);
+});
+
 test('fetch outcomes per feed over 10 min and 24h (Bus Tracker usage)', () => {
   const db = freshDb();
   const f = db.prepare('INSERT INTO feed_fetches VALUES (?, ?, ?, ?)');

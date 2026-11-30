@@ -36,6 +36,45 @@ function tableExists(db, name) {
 // Red + Blue.
 const pollFilter = (kind) => (kind === 'train' ? 'COUNT(DISTINCT route) > 1' : '1');
 
+// Display name per route for the per-mode dashboards: 'Red', '22 Clark', 'UP-N'.
+function routeName(kind, route) {
+  if (kind === 'train') return require('../train/api').LINE_NAMES[route] || route;
+  if (kind === 'bus') {
+    const name = require('../bus/routes').names[route];
+    return name ? `${route} ${name}` : route;
+  }
+  return route;
+}
+
+// Vehicles per route / line in each mode's latest poll (per-mode dashboards).
+// A route seen in the last hour but missing from the latest poll reports 0, so
+// a line going dark shows as a drop to zero rather than a series ending.
+function vehiclesByRoute(db, obs, now) {
+  const out = [];
+  for (const kind of ['bus', 'train', 'metra']) {
+    const poll = db
+      .prepare(
+        `SELECT ts FROM ${obs} WHERE ts >= ? AND kind = ?
+         GROUP BY ts HAVING ${pollFilter(kind)} ORDER BY ts DESC LIMIT 1`,
+      )
+      .get(now - 10 * MIN_MS, kind);
+    if (!poll) continue;
+    const counts = new Map(
+      db
+        .prepare(`SELECT route, COUNT(*) AS n FROM ${obs} WHERE ts = ? AND kind = ? GROUP BY route`)
+        .all(poll.ts, kind)
+        .map((r) => [r.route, r.n]),
+    );
+    for (const { route } of db
+      .prepare(`SELECT DISTINCT route FROM ${obs} WHERE ts >= ? AND kind = ?`)
+      .all(now - HOUR_MS, kind))
+      if (!counts.has(route)) counts.set(route, 0);
+    for (const [route, n] of counts)
+      out.push(point('vehicles_by_route', n, { feed: kind, route, name: routeName(kind, route) }));
+  }
+  return out;
+}
+
 function feedMetrics(db, now) {
   const out = [];
   if (tableExists(db, 'observations')) {
@@ -70,6 +109,7 @@ function feedMetrics(db, now) {
       .prepare(`SELECT kind, COUNT(DISTINCT route) AS n FROM ${obs} WHERE ts >= ? GROUP BY kind`)
       .all(now - 15 * MIN_MS))
       out.push(point('routes_seen_15m', r.n, { feed: r.kind }));
+    out.push(...vehiclesByRoute(db, obs, now));
     // Retention: positions older than the 14-day hot window should be gone once
     // export-positions archives them. A growing value means the rolloff stalled.
     const oldest = db.prepare('SELECT MIN(ts) AS ts FROM observations').get().ts;
