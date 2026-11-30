@@ -55,9 +55,10 @@ All names carry the `cta_` prefix.
 | Metric | Labels | Meaning |
 |---|---|---|
 | `feed_last_observation_age_seconds` | `feed` | Seconds since the newest stored row: `bus`, `train`, `metra` (observations, 2h lookback) and `metra-tripupdates` |
-| `feed_vehicles_last_poll` | `feed` | Rows in the newest poll |
+| `feed_vehicles_last_poll` | `feed` | Rows in the newest poll (for trains, the newest poll covering more than one line) |
 | `feed_polls_10m` | `feed` | Distinct polls in 10 min (≈20 for the 30s observers) |
 | `routes_seen_15m` | `feed` | Distinct routes / lines with a vehicle in 15 min |
+| `vehicles_by_route` | `feed`, `route`, `name` | Vehicles per route / line in each mode's newest poll (`bus`, `train`, `metra`). Routes seen in the last hour but absent now report 0. `name` is the display label (`22 Clark`, `Red`, `UP-N`). Feeds the per-mode dashboards from `scripts/grafana/build-mode-dashboards.py` in atlanta-transit-insights |
 | `feed_oldest_row_age_seconds` | `feed` | Oldest stored row: `observations` ≈ 14–15 days, `metra-tripupdates` ≈ 7. Growth means retention stalled |
 | `feed_fetches_10m`, `feed_fetches_24h` | `feed`, `result` | Upstream HTTP attempts, `ok` / `error`. `sum(cta_feed_fetches_24h{feed=~"bus:.*"})` is this repo's Bus Tracker usage against the 100k/day key limit (other apps sharing the key aren't counted) |
 | `feed_last_ok_fetch_age_seconds` | `feed` | Seconds since that feed last answered successfully |
