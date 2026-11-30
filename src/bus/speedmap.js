@@ -1,4 +1,4 @@
-const { getVehicles } = require('./api');
+const { latestBuses } = require('../shared/liveSnapshots');
 
 // 60 mph cap — above CTA's ~35 mph route ceiling, but tighter than the
 // train-class 70 to reject a GPS jump past a whole block.
@@ -37,11 +37,15 @@ async function collect(route, durationMs, pollIntervalMs) {
   const tracks = new Map(); // vid -> Map<pid, [{t, pdist, lat, lon}, ...]>
   const start = Date.now();
   let pollCount = 0;
+  let lastSnapTs = 0;
 
+  // Reads observe-buses' snapshots; a repeat of the last one is skipped.
   while (Date.now() - start < durationMs) {
     const tickStart = Date.now();
     try {
-      const vehicles = await getVehicles([route], { record: false });
+      const { vehicles, snapshotTs } = latestBuses([route]);
+      if (snapshotTs === lastSnapTs) throw new Error('no new snapshot since the last poll');
+      lastSnapTs = snapshotTs;
       pollCount++;
       for (const v of vehicles) {
         if (!tracks.has(v.vid)) tracks.set(v.vid, new Map());

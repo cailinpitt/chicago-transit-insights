@@ -3,12 +3,8 @@ require('../../src/shared/env');
 
 const argv = require('minimist')(process.argv.slice(2));
 
-const {
-  getAllTrainPositions,
-  LINE_COLORS,
-  LINE_NAMES,
-  shortStationName,
-} = require('../../src/train/api');
+const { LINE_COLORS, LINE_NAMES, shortStationName } = require('../../src/train/api');
+const { getLatestTrainPositions } = require('../../src/shared/liveSnapshots');
 const { detectAllTrainGaps } = require('../../src/train/gaps');
 const { renderTrainGap } = require('../../src/map');
 const { captureTrainGapVideo } = require('../../src/train/gapVideo');
@@ -53,8 +49,7 @@ function gapSegmentDetail(g) {
 async function main() {
   setup();
 
-  console.log('Fetching train positions...');
-  const trains = await getAllTrainPositions();
+  const trains = getLatestTrainPositions();
   console.log(`Got ${trains.length} trains`);
 
   const gaps = detectAllTrainGaps(

@@ -4,7 +4,7 @@ const Path = require('node:path');
 const { exec } = require('node:child_process');
 const { promisify } = require('node:util');
 
-const { getVehicles } = require('./api');
+const { latestBuses, nextSnapshot } = require('../shared/liveSnapshots');
 const { TYPICAL_SPEED_FT_PER_MIN } = require('./gaps');
 const {
   computeBunchingView,
@@ -19,9 +19,10 @@ const { snapToLine, pointAlongLine } = require('../train/speedmap');
 
 const execP = promisify(exec);
 
-const DEFAULT_TICK_MS = 15_000;
-const DEFAULT_TICKS = 40; // 10 min of real time
-const DEFAULT_INTERPOLATE = 4;
+// Ticks follow observe-buses' 30s cadence (frames read from the DB).
+const DEFAULT_TICK_MS = 30_000;
+const DEFAULT_TICKS = 20; // 10 min of real time
+const DEFAULT_INTERPOLATE = 8;
 const DEFAULT_FRAMERATE = 16;
 
 // Buses are slow (~880 ft/min), so the readable-frame ceiling and the
@@ -91,21 +92,27 @@ async function captureBusGapVideo(gap, pattern, stop, opts = {}) {
   if (startRemaining > MAX_APPROACH_FT) return null;
 
   const snapshots = [{ ts: Date.now(), vehicle: gap.trailing }];
+  let lastSnapTs = 0;
   for (let i = 1; i < ticks; i++) {
-    await sleep(tickMs);
     let vehicle = null;
+    let snapTs;
     try {
-      const all = await getVehicles([gap.route], { record: false });
-      vehicle = all.find((v) => v.vid === vid && v.pid === gap.pid) || null;
+      const snap = await nextSnapshot(() => latestBuses([gap.route]), lastSnapTs, {
+        waitMs: tickMs,
+        wait: sleep,
+      });
+      if (!snap) continue;
+      lastSnapTs = snapTs = snap.snapshotTs;
+      vehicle = snap.vehicles.find((v) => v.vid === vid && v.pid === gap.pid) || null;
     } catch (e) {
-      console.warn(`bus gap video tick ${i}: fetch failed — ${e.message}`);
+      console.warn(`bus gap video tick ${i}: ${e.message}`);
       continue;
     }
     if (!vehicle) {
       console.log(`bus gap video: trailing vid ${vid} dropped at tick ${i}, stopping`);
       break;
     }
-    snapshots.push({ ts: Date.now(), vehicle });
+    snapshots.push({ ts: snapTs, vehicle });
   }
 
   if (snapshots.length < 2) return null;

@@ -293,6 +293,48 @@ function getTrainObservations(line, sinceTs, { includeApprox = false } = {}) {
     .all(String(line), sinceTs);
 }
 
+// Newest multi-line train poll as { trains, snapshotTs }, trains shaped like
+// getAllTrainPositions' (minus `delayed`). Multi-line because a single-line
+// write isn't a snapshot of the system (see pollFilter in metrics.js). Null when
+// none is newer than maxStaleMs.
+function getLatestTrainSnapshot({ includeApprox = false, maxStaleMs, now = Date.now() } = {}) {
+  const latest = getDb()
+    .prepare(`
+    SELECT ts FROM observations INDEXED BY idx_obs_ts
+    WHERE kind = 'train' AND ts >= ?
+    GROUP BY ts HAVING COUNT(DISTINCT route) > 1
+    ORDER BY ts DESC LIMIT 1
+  `)
+    .get(now - maxStaleMs);
+  if (!latest) return null;
+  const rows = getDb()
+    .prepare(`
+    SELECT route, direction, vehicle_id, destination, lat, lon, approx, next_station,
+           heading, vehicle_ts, approaching
+    FROM observations
+    WHERE kind = 'train' AND ts = ? AND lat IS NOT NULL AND lon IS NOT NULL
+      ${includeApprox ? '' : 'AND (approx IS NULL OR approx = 0)'}
+  `)
+    .all(latest.ts);
+  const trains = rows.map((r) => {
+    const t = {
+      line: r.route,
+      rn: r.vehicle_id,
+      destination: r.destination,
+      trDr: r.direction,
+      nextStation: r.next_station,
+      approaching: r.approaching === 1,
+      lat: r.lat,
+      lon: r.lon,
+      heading: r.heading,
+      predictedAt: r.vehicle_ts,
+    };
+    if (r.approx) Object.assign(t, { approx: true, recoveredFrom: r.next_station });
+    return t;
+  });
+  return { trains, snapshotTs: latest.ts };
+}
+
 // Returns Vehicle-shaped rows + the snapshotTs to use as `now` so the
 // per-vehicle tmstmp staleness gate fires against the snapshot's clock, not
 // the caller's wall clock. Null if no positioned row is fresh enough.
@@ -416,6 +458,7 @@ function getLineCorridorBbox(line, sinceTs) {
 }
 
 module.exports = {
+  getLatestTrainSnapshot,
   recordBusObservations,
   recordTrainObservations,
   recordMetraObservations,

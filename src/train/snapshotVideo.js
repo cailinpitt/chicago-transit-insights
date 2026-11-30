@@ -4,7 +4,7 @@ const Path = require('node:path');
 const { exec } = require('node:child_process');
 const { promisify } = require('node:util');
 
-const { getAllTrainPositions } = require('./api');
+const { latestTrains, nextSnapshot } = require('../shared/liveSnapshots');
 const {
   computeSnapshotView,
   computeLoopInsetView,
@@ -38,15 +38,21 @@ async function captureSnapshotVideo(initialTrains, lineColors, trainLines, opts 
 
   const snapshots = [{ ts: Date.now(), trains: initialTrains }];
 
+  let lastSnapTs = 0;
   for (let i = 1; i < ticks; i++) {
-    await sleep(tickMs);
     try {
       // includeApprox: keep trains the feed briefly drops to 0,0 (recovered
       // from their next-station) on screen instead of letting them pop out.
-      const trains = await getAllTrainPositions(undefined, { includeApprox: true });
-      snapshots.push({ ts: Date.now(), trains });
+      const snap = await nextSnapshot(
+        () => latestTrains(null, { includeApprox: true }),
+        lastSnapTs,
+        { waitMs: tickMs, wait: sleep },
+      );
+      if (!snap) continue;
+      lastSnapTs = snap.snapshotTs;
+      snapshots.push({ ts: snap.snapshotTs, trains: snap.trains });
     } catch (e) {
-      console.warn(`snapshot video tick ${i}: fetch failed — ${e.message}`);
+      console.warn(`snapshot video tick ${i}: ${e.message}`);
     }
   }
 

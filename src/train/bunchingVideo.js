@@ -4,7 +4,7 @@ const Path = require('node:path');
 const { exec } = require('node:child_process');
 const { promisify } = require('node:util');
 
-const { getAllTrainPositions } = require('./api');
+const { latestTrains, nextSnapshot } = require('../shared/liveSnapshots');
 const { assignTrainNumbers } = require('./bunching');
 const {
   computeTrainBunchingView,
@@ -110,21 +110,28 @@ async function captureTrainBunchingVideo(bunch, lineColors, trainLines, stations
   const bunchRns = new Set(bunch.trains.map((t) => t.rn));
   const snapshots = [{ ts: Date.now(), trains: bunch.trains }];
 
+  let lastSnapTs = 0;
   for (let i = 1; i < ticks; i++) {
-    await sleep(tickMs);
     let trains = [];
+    let snapTs;
     try {
-      const all = await getAllTrainPositions([bunch.line], { includeApprox: true });
-      trains = all.filter((t) => t.line === bunch.line && bunchRns.has(t.rn));
+      const snap = await nextSnapshot(
+        () => latestTrains([bunch.line], { includeApprox: true }),
+        lastSnapTs,
+        { waitMs: tickMs, wait: sleep },
+      );
+      if (!snap) continue;
+      lastSnapTs = snapTs = snap.snapshotTs;
+      trains = snap.trains.filter((t) => bunchRns.has(t.rn));
     } catch (e) {
-      console.warn(`train video capture tick ${i}: fetch failed — ${e.message}`);
+      console.warn(`train video capture tick ${i}: ${e.message}`);
       continue;
     }
     if (trains.length === 0) {
       console.log(`train video capture: all bunched trains dropped at tick ${i}, stopping`);
       break;
     }
-    snapshots.push({ ts: Date.now(), trains });
+    snapshots.push({ ts: snapTs, trains });
   }
 
   if (snapshots.length < 2) return null;

@@ -4,7 +4,8 @@ const Path = require('node:path');
 const { exec } = require('node:child_process');
 const { promisify } = require('node:util');
 
-const { getAllTrainPositions, shortStationName } = require('./api');
+const { shortStationName } = require('./api');
+const { latestTrains, nextSnapshot } = require('../shared/liveSnapshots');
 const { TYPICAL_TRAIN_SPEED_FT_PER_MIN } = require('./gaps');
 const { computeTrainGapVideoView } = require('../map');
 const { fetchTrainBunchingBaseMap, renderTrainBunchingFrame } = require('../map/train/bunching');
@@ -77,14 +78,21 @@ async function captureTrainGapVideo(gap, lineColors, trainLines, stations, opts 
 
   const snapshots = [{ ts: Date.now(), train: gap.trailing }];
   let lastSeenTs = Date.now();
+  let lastSnapTs = 0;
   for (let i = 1; i < ticks; i++) {
-    await sleep(tickMs);
     let train = null;
+    let snapTs;
     try {
-      const all = await getAllTrainPositions([gap.line], { includeApprox: true });
-      train = all.find((t) => t.line === gap.line && t.rn === rn) || null;
+      const snap = await nextSnapshot(
+        () => latestTrains([gap.line], { includeApprox: true }),
+        lastSnapTs,
+        { waitMs: tickMs, wait: sleep },
+      );
+      if (!snap) continue;
+      lastSnapTs = snapTs = snap.snapshotTs;
+      train = snap.trains.find((t) => t.rn === rn) || null;
     } catch (e) {
-      console.warn(`train gap video tick ${i}: fetch failed — ${e.message}`);
+      console.warn(`train gap video tick ${i}: ${e.message}`);
       continue;
     }
     if (!train) {
@@ -99,7 +107,7 @@ async function captureTrainGapVideo(gap, lineColors, trainLines, stations, opts 
       continue;
     }
     lastSeenTs = Date.now();
-    snapshots.push({ ts: Date.now(), train });
+    snapshots.push({ ts: snapTs, train });
   }
 
   if (snapshots.length < 2) return null;

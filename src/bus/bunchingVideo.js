@@ -4,7 +4,7 @@ const Path = require('node:path');
 const { exec } = require('node:child_process');
 const { promisify } = require('node:util');
 
-const { getVehicles } = require('./api');
+const { latestBuses, nextSnapshot } = require('../shared/liveSnapshots');
 const { assignBusNumbers } = require('./bunching');
 const { computeBunchingView, fetchBunchingBaseMap, renderBunchingFrame } = require('../map');
 const { cumulativeDistances, haversineFt } = require('../shared/geo');
@@ -21,9 +21,10 @@ const { buildVehicleSeries, vehicleStateAt } = require('../shared/videoTracks');
 
 const execP = promisify(exec);
 
-const DEFAULT_TICK_MS = 15_000;
-const DEFAULT_TICKS = 40; // 10 min of real time
-const DEFAULT_INTERPOLATE = 4; // turns 16 real samples → 61 smoothed frames
+// Ticks follow observe-buses' 30s cadence (frames read from the DB).
+const DEFAULT_TICK_MS = 30_000;
+const DEFAULT_TICKS = 20; // 10 min of real time
+const DEFAULT_INTERPOLATE = 8; // turns 8 real samples → 57 smoothed frames
 const DEFAULT_FRAMERATE = 16; // ~4s clip at 16× speed
 // CTA's getvehicles can briefly drop a vehicle (GPS loss, prediction
 // suppression near terminals, single missed poll). For tail drops (vehicle
@@ -48,12 +49,18 @@ async function captureBunchingVideo(bunch, pattern, opts = {}) {
   // lost signal — the renderer uses this to show a turnaround, not a ghost.
   const turnedAround = new Map();
 
+  let lastSnapTs = 0;
   for (let i = 1; i < ticks; i++) {
-    await sleep(tickMs);
     let vehicles = [];
-    const tickTs = Date.now();
+    let tickTs;
     try {
-      const all = await getVehicles([bunch.route], { record: false });
+      const snap = await nextSnapshot(() => latestBuses([bunch.route]), lastSnapTs, {
+        waitMs: tickMs,
+        wait: sleep,
+      });
+      if (!snap) continue;
+      lastSnapTs = tickTs = snap.snapshotTs;
+      const all = snap.vehicles;
       for (const v of all) {
         if (
           bunchVids.has(v.vid) &&

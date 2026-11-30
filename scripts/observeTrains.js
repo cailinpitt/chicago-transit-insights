@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// Densifies train-observations capture by polling Train Tracker every 30s.
-// Cron's minimum granularity is 1 minute, so this script runs two ticks 30s
-// apart per cron firing. recordTrainObservations is invoked by
-// getAllTrainPositions; this script's only job is to call it on its own
-// cadence so detection cron jobs aren't the only writers to the observations
-// table.
+// The only job that polls Train Tracker for positions: every 15s, four ticks
+// per cron firing (cron's minimum granularity is 1 minute).
+// recordTrainObservations is invoked by getAllTrainPositions. Detectors, videos
+// and speedmaps read what this records (src/shared/liveSnapshots.js); 15s is
+// the videos' frame cadence.
 
 require('../src/shared/env');
 
@@ -12,8 +11,8 @@ const { setup, runBin } = require('../src/shared/runBin');
 const { getAllTrainPositions } = require('../src/train/api');
 const { runTicks: runTicksShared } = require('../src/shared/runTicks');
 
-const TICK_INTERVAL_MS = 30 * 1000;
-const TICKS_PER_RUN = 2;
+const TICK_INTERVAL_MS = 15 * 1000;
+const TICKS_PER_RUN = 4;
 
 async function defaultTick() {
   try {

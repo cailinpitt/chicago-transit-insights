@@ -3,7 +3,8 @@ require('../../src/shared/env');
 
 const argv = require('minimist')(process.argv.slice(2));
 
-const { getAllTrainPositions, LINE_COLORS } = require('../../src/train/api');
+const { LINE_COLORS } = require('../../src/train/api');
+const { getLatestTrainPositions } = require('../../src/shared/liveSnapshots');
 const trainLines = require('../../src/train/data/trainLines.json');
 const { loginTrain, postWithVideo } = require('../../src/train/bluesky');
 const { setup, writeDryRunAsset, runBin } = require('../../src/shared/runBin');
@@ -17,10 +18,9 @@ async function main() {
   const tickMs = argv['tick-ms'] ? parseInt(argv['tick-ms'], 10) : undefined;
   const interpolate = argv.interpolate ? parseInt(argv.interpolate, 10) : undefined;
 
-  console.log('Fetching initial train positions...');
   // includeApprox so a train the feed momentarily returns at 0,0 (recovered from
   // its next-station) shows on the still + first frame, matching the capture loop.
-  const initialTrains = await getAllTrainPositions(undefined, { includeApprox: true });
+  const initialTrains = getLatestTrainPositions(null, { includeApprox: true });
   if (initialTrains.length === 0) {
     console.log('No trains in service — nothing to post');
     return;

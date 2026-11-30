@@ -3,7 +3,8 @@ require('../../src/shared/env');
 
 const argv = require('minimist')(process.argv.slice(2));
 
-const { getAllTrainPositions, LINE_COLORS, LINE_NAMES } = require('../../src/train/api');
+const { LINE_COLORS, LINE_NAMES } = require('../../src/train/api');
+const { getLatestTrainPositions } = require('../../src/shared/liveSnapshots');
 const {
   detectAllTrainBunching,
   computeTrainGapBehind,
@@ -32,8 +33,7 @@ const TRAIN_BUNCHING_DAILY_CAP = 2;
 async function main() {
   setup();
 
-  console.log('Fetching train positions...');
-  const trains = await getAllTrainPositions();
+  const trains = getLatestTrainPositions();
   console.log(`Got ${trains.length} trains`);
 
   const bunches = detectAllTrainBunching(trains, trainLines);

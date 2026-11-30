@@ -1,4 +1,4 @@
-const { getAllTrainPositions } = require('./api');
+const { latestTrains } = require('../shared/liveSnapshots');
 const { haversineFt, cumulativeDistances } = require('../shared/geo');
 
 const FEET_PER_DEG_LAT = 364567;
@@ -236,17 +236,21 @@ async function collectTrains(line, durationMs, pollIntervalMs) {
   const destByRnDir = new Map();
   const start = Date.now();
   let pollCount = 0;
+  let lastSnapTs = 0;
 
+  // Reads observe-trains' snapshots; a repeat of the last one is skipped.
   while (Date.now() - start < durationMs) {
     const tickStart = Date.now();
     try {
-      const trains = await getAllTrainPositions([line]);
+      const { trains, snapshotTs } = latestTrains([line]);
+      if (snapshotTs === lastSnapTs) throw new Error('no new snapshot since the last poll');
+      lastSnapTs = snapshotTs;
       pollCount++;
       for (const t of trains) {
         if (!tracks.has(t.rn)) tracks.set(t.rn, new Map());
         const byDir = tracks.get(t.rn);
         if (!byDir.has(t.trDr)) byDir.set(t.trDr, []);
-        byDir.get(t.trDr).push({ t: Date.now(), lat: t.lat, lon: t.lon });
+        byDir.get(t.trDr).push({ t: snapshotTs, lat: t.lat, lon: t.lon });
         if (t.destination) {
           if (!destByRnDir.has(t.rn)) destByRnDir.set(t.rn, new Map());
           destByRnDir.get(t.rn).set(t.trDr, t.destination);

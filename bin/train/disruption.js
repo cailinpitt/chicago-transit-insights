@@ -14,7 +14,8 @@ const argv = require('minimist')(process.argv.slice(2), {
   boolean: ['dry-run', 'no-trains'],
 });
 
-const { LINE_COLORS, getAllTrainPositions } = require('../../src/train/api');
+const { LINE_COLORS } = require('../../src/train/api');
+const { getLatestTrainPositions } = require('../../src/shared/liveSnapshots');
 const { loginAlerts, postWithImage } = require('../../src/shared/bluesky');
 const { setup, writeDryRunAsset, runBin } = require('../../src/shared/runBin');
 const { buildPostText, buildAltText } = require('../../src/shared/disruption');
@@ -65,9 +66,9 @@ async function main() {
   let trains = [];
   if (!argv['no-trains']) {
     try {
-      trains = await getAllTrainPositions();
+      trains = getLatestTrainPositions();
     } catch (e) {
-      console.warn(`Could not fetch live train positions: ${e.message}`);
+      console.warn(`Could not read live train positions: ${e.message}`);
     }
   }
 

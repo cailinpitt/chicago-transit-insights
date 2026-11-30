@@ -9,7 +9,8 @@ require('../../src/shared/env');
 
 const argv = require('minimist')(process.argv.slice(2));
 
-const { getAllTrainPositions, LINE_COLORS } = require('../../src/train/api');
+const { LINE_COLORS } = require('../../src/train/api');
+const { getLatestTrainPositions } = require('../../src/shared/liveSnapshots');
 const { buildLinePolyline } = require('../../src/train/speedmap');
 const trainLines = require('../../src/train/data/trainLines.json');
 const { detectCrossLineBunches, groupByLine } = require('../../src/train/crossBunching');
@@ -114,8 +115,7 @@ function recordSkip(cluster, placeKey, suppressed) {
 
 async function main() {
   setup();
-  console.log('Fetching train positions...');
-  const trains = await getAllTrainPositions();
+  const trains = getLatestTrainPositions();
   console.log(`Got ${trains.length} trains`);
 
   const stoppedRns = stoppedRunsFrom(getRecentTrainPositions(Date.now() - WINDOW_MS));

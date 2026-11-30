@@ -39,7 +39,8 @@ const { compassToTrDr, normalizePulseDirection } = require('../../src/shared/tra
 // (off-corridor stray, parallel-branch overlap) when reconciling observations
 // to a stored segment.
 const CLEAR_MAX_PERP_FT = 1500;
-const { getAllTrainPositions, LINE_COLORS, ALL_LINES, lineLabel } = require('../../src/train/api');
+const { LINE_COLORS, ALL_LINES, lineLabel } = require('../../src/train/api');
+const { latestTrains } = require('../../src/shared/liveSnapshots');
 const {
   loginAlerts,
   postWithImage,
@@ -626,10 +627,13 @@ async function main() {
     return;
   }
 
+  // observe-trains records positions every 15s. If it has stopped, the lookback
+  // window would read as every line going cold: skip instead of alerting.
   try {
-    await getAllTrainPositions();
+    latestTrains();
   } catch (e) {
-    console.warn(`getAllTrainPositions failed: ${e.message}`);
+    console.warn(`train-pulse: ${e.message} — skipping`);
+    return;
   }
 
   const sinceTs = now - LOOKBACK_MS;
