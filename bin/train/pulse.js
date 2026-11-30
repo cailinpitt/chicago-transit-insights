@@ -170,8 +170,14 @@ async function handleCandidate(line, direction, candidate, agentGetter, now) {
     onsetSourceTs != null ? Math.round((now - onsetSourceTs) / 60000) : null;
 
   const segmentTag = stableSegmentTag(candidate);
-  const cooldownKey = `train_pulse_${line}_${direction}_${segmentTag}`;
   const activePostUri = prior?.active_post_uri || null;
+  // Once posted, keep the key that was actually acquired. The segment tag
+  // drifts with the cold run; overwriting posted_cooldown_key with a fresh,
+  // never-acquired key meant the clear released that one and left the real
+  // cooldown behind (audit-alerts: orphan-cooldowns).
+  const cooldownKey =
+    (activePostUri && prior.posted_cooldown_key) ||
+    `train_pulse_${line}_${direction}_${segmentTag}`;
   const activePostTs = prior?.active_post_ts || null;
   // Pin from/to once the alert has been posted — otherwise the cold-run
   // boundaries can drift tick-to-tick (e.g. the run extends one station
