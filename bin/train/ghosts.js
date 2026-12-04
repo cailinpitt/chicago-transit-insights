@@ -14,6 +14,7 @@ const {
   expectedTrainTripMinutes,
   expectedTrainActiveTrips,
   isTrainLoopLine,
+  trainDirectionId,
 } = require('../../src/shared/gtfs');
 const { getTrainObservations } = require('../../src/shared/observations');
 const { loginTrain, postText } = require('../../src/train/bluesky');
@@ -23,6 +24,13 @@ const { findStationByDestination } = require('../../src/train/findStation');
 const { recordMetaSignal, recordGhostEvent } = require('../../src/shared/history');
 const { MISSING_ABS_THRESHOLD } = require('../../src/bus/ghosts');
 const { describeGhost } = require('../../src/shared/ghostFormat');
+const {
+  loadGhostCancellations,
+  summarizeFor,
+  trainDirectionMatcher,
+  cancellationPhrase,
+  recordGhostEvaluations,
+} = require('../../src/shared/ghostCancellations');
 
 const WINDOW_MS = 60 * 60 * 1000;
 
@@ -39,7 +47,17 @@ function formatLine(event) {
     headway: event.headway,
   });
   const head = `${emoji} ${lineName} Line${dest} · ${missingShown} of ${expectedShown} missing (${pct}%)`;
-  return headwayPhrase ? `${head} · ${headwayPhrase}` : head;
+  return [head, headwayPhrase, cancellationPhrase(event.cancellations)].filter(Boolean).join(' · ');
+}
+
+// Cancellations for a ghost group: line-wide for loop lines (no destination),
+// else the GTFS direction the schedule lookup resolved the terminal to. A
+// non-loop group whose direction can't be resolved gets none rather than a
+// line-wide count that would overstate it.
+function cancellationsForGroup(cx, line, destination) {
+  if (!destination) return summarizeFor(cx, line, trainDirectionMatcher(null));
+  const dirId = trainDirectionId(line, findStationByDestination(line, destination));
+  return dirId == null ? null : summarizeFor(cx, line, trainDirectionMatcher(dirId));
 }
 
 function buildPostThread(events) {
@@ -65,6 +83,35 @@ async function main() {
     isLoopLine: isTrainLoopLine,
     onDrop: (d) => drops.push(d),
   });
+
+  // CTA-confirmed cancellations for the same line/direction/window: shown on
+  // the post line and logged with every evaluation. Firing is unchanged.
+  const cx = loadGhostCancellations({ kind: 'train', now, windowMs: WINDOW_MS });
+  for (const e of events) e.cancellations = cancellationsForGroup(cx, e.line, e.destination);
+  if (!argv['dry-run'] && !process.env.GHOSTS_DRY_RUN) {
+    recordGhostEvaluations(
+      [
+        ...events.map((e) => ({
+          ...e,
+          kind: 'train',
+          route: e.line,
+          direction: e.destination || 'line-wide',
+          outcome: 'fired',
+        })),
+        ...drops
+          .filter((d) => d.line && d.expectedActive != null)
+          .map((d) => ({
+            ...d,
+            kind: 'train',
+            route: d.line,
+            direction: d.destination || 'line-wide',
+            outcome: d.reason,
+            cancellations: cancellationsForGroup(cx, d.line, d.destination),
+          })),
+      ],
+      now,
+    );
+  }
 
   // Record sub-threshold near-miss signals for the meta-correlation roundup.
   for (const d of drops) {

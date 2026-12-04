@@ -118,6 +118,15 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
   vehicles-in-service over a window. Each trip's overlap ÷ window length, the
   same area-under-the-curve unit as the ghost detectors' `expectedActive`, so
   "~3 missing" and "~2 cancelled" compare directly.
+- `getCancellationsByRoute({ kind, serviceDate })` and
+  `isCtaRtFeedHealthy(now, windowMs)` back the ghost detectors
+  (`src/shared/ghostCancellations.js`, docs/GHOSTING.md).
+
+## Consumers
+
+- **Ghost posts** (bus + train): "· CTA cancelled N trips" / "· no
+  cancellations from CTA" on each line, plus the `ghost_evaluations` log.
+  Display and evidence only; firing is unchanged.
 
 ## Monitoring
 

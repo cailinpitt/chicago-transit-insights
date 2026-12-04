@@ -297,26 +297,39 @@ const TRAIN_LINE_TO_GTFS = {
 // Pick the GTFS direction whose terminal is closest to `destination` ({lat,
 // lon}). Loop lines (Brown/Orange/Purple/Pink/Yellow) ship one direction so
 // the match is trivial.
-function pickTrainDirInfo(line, destination) {
+// Returns [directionId, info] (index keys are GTFS direction_id).
+function pickTrainDirEntry(line, destination) {
   const index = loadIndex();
   const gtfsId = TRAIN_LINE_TO_GTFS[line];
   if (!gtfsId) return null;
   const byDir = index.lines?.[gtfsId];
   if (!byDir) return null;
-  const dirs = Object.values(byDir);
-  if (dirs.length === 1) return dirs[0];
+  const entries = Object.entries(byDir);
+  if (entries.length === 1) return entries[0];
   if (!destination || destination.lat == null) return null;
   let best = null;
   let bestDist = Infinity;
-  for (const info of dirs) {
+  for (const entry of entries) {
+    const info = entry[1];
     if (info.terminalLat == null) continue;
     const d = haversineFt({ lat: info.terminalLat, lon: info.terminalLon }, destination);
     if (d < bestDist) {
       bestDist = d;
-      best = info;
+      best = entry;
     }
   }
   return best;
+}
+
+function pickTrainDirInfo(line, destination) {
+  return pickTrainDirEntry(line, destination)?.[1] ?? null;
+}
+
+// GTFS direction_id the ghost/pulse lookups resolve `destination` to, so
+// realtime trip data (cancellations) can be matched to the same group.
+function trainDirectionId(line, destination) {
+  const id = Number(pickTrainDirEntry(line, destination)?.[0]);
+  return Number.isInteger(id) ? id : null;
 }
 
 function trainLookup(line, destination, field, now) {
@@ -706,6 +719,7 @@ module.exports = {
   loadIndex,
   scheduleDeviationMin,
   schedTrip,
+  trainDirectionId,
   scheduledTraverseMin,
   deviationFromStops,
   chicagoSecondsOfDay,

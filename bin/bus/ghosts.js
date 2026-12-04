@@ -21,6 +21,13 @@ const { runBin } = require('../../src/shared/runBin');
 const { logDropSummary } = require('../../src/shared/ghostsLog');
 const { recordMetaSignal, recordGhostEvent } = require('../../src/shared/history');
 const { MISSING_ABS_THRESHOLD } = require('../../src/bus/ghosts');
+const {
+  loadGhostCancellations,
+  summarizeFor,
+  busDirectionMatcher,
+  cancellationPhrase,
+  recordGhostEvaluations,
+} = require('../../src/shared/ghostCancellations');
 
 const WINDOW_MS = 60 * 60 * 1000;
 
@@ -46,7 +53,7 @@ function formatLine(event) {
     headway: event.headway,
   });
   const head = `🚌 ${title} ${dir} · ${missingShown} of ${expectedShown} missing (${pct}%)`;
-  return headwayPhrase ? `${head} · ${headwayPhrase}` : head;
+  return [head, headwayPhrase, cancellationPhrase(event.cancellations)].filter(Boolean).join(' · ');
 }
 
 function buildPostThread(events) {
@@ -89,8 +96,36 @@ async function main() {
     onDrop: (d) => drops.push(d),
   });
 
+  // CTA-confirmed cancellations for the same route/direction/window: shown on
+  // the post line and logged with every evaluation. Firing is unchanged.
+  const cx = loadGhostCancellations({ kind: 'bus', now, windowMs: WINDOW_MS });
+  const cancellationsFor = (route, direction) =>
+    summarizeFor(cx, route, busDirectionMatcher(direction));
+  for (const e of allEvents) e.cancellations = cancellationsFor(e.route, e.direction);
+
   const events = allEvents.filter((e) => ghostRouteSet.has(e.route));
   const shadow = allEvents.filter((e) => !ghostRouteSet.has(e.route));
+
+  if (!argv['dry-run'] && !process.env.GHOSTS_DRY_RUN) {
+    recordGhostEvaluations(
+      [
+        ...allEvents.map((e) => ({
+          ...e,
+          kind: 'bus',
+          outcome: ghostRouteSet.has(e.route) ? 'fired' : 'shadow',
+        })),
+        ...drops
+          .filter((d) => d.route && d.expectedActive != null)
+          .map((d) => ({
+            ...d,
+            kind: 'bus',
+            outcome: d.reason,
+            cancellations: cancellationsFor(d.route, d.direction),
+          })),
+      ],
+      now,
+    );
+  }
 
   if (shadow.length > 0) {
     console.log(`Shadow events (would-fire on routes outside curated list): ${shadow.length}`);

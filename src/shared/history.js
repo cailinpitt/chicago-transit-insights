@@ -373,6 +373,27 @@ function db() {
       PRIMARY KEY (kind, vehicle_id)
     );
 
+    -- Every ghost check the hourly detectors make (fired, shadow, or the drop
+    -- reason), with the CTA-confirmed cancellations for the same group and
+    -- window: the evidence for whether cancellations should ever relax the
+    -- statistical gates (plan-12-4-26.md). cancelled_* are NULL when the
+    -- GTFS-rt feed wasn't healthy over the window. 60-day rolloff.
+    CREATE TABLE IF NOT EXISTS ghost_evaluations (
+      ts INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      route TEXT NOT NULL,
+      direction TEXT,
+      outcome TEXT NOT NULL,
+      expected_active REAL,
+      observed_active REAL,
+      missing REAL,
+      snapshots INTEGER,
+      stddev REAL,
+      cancelled_trips INTEGER,
+      cancelled_equiv REAL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ghost_evaluations_ts ON ghost_evaluations(ts);
+
     -- One row per observe-cta-rt tick: feed health and agreement with the
     -- Tracker snapshot of the same moment (export-metrics). 7-day rolloff.
     CREATE TABLE IF NOT EXISTS cta_rt_polls (
@@ -700,6 +721,9 @@ function rolloffOld(now = Date.now()) {
   db()
     .prepare('DELETE FROM cta_vehicle_trips WHERE ts < ?')
     .run(now - DAY_MS);
+  db()
+    .prepare('DELETE FROM ghost_evaluations WHERE ts < ?')
+    .run(now - 60 * DAY_MS);
 }
 
 // Health history writers (docs/MONITORING.md). Never throw: a monitoring write

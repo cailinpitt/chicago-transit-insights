@@ -118,6 +118,45 @@ A note on what the number does and doesn't capture: it's a *mean* headway — to
 
 If no events clear the gates, the bot stays silent. Silence is the correct answer most hours.
 
+### CTA-confirmed cancellations (display + evidence only)
+
+Since 2026-12-04, CTA's GTFS-realtime feed flags cancelled trips, trains included
+(docs/CTA_GTFS_RT.md). Each ghost line now says how many of the trips scheduled to
+be running during the past hour, in that route/direction, CTA itself cancelled:
+
+> 🟦 Blue Line → Forest Park · 3 of 11 missing (27%) · every ~11 min instead of ~8 · CTA cancelled 2 trips
+
+or `no cancellations from CTA` when none were. That second case is an
+**unannounced** shortfall: the trips were scheduled, CTA didn't cancel them, and
+they still didn't run.
+
+How a group is matched (`src/shared/ghostCancellations.js`):
+
+- **Bus:** route plus direction. Bus Tracker's "Northbound" matches GTFS
+  `trips.txt` "North".
+- **Train:** line plus the GTFS `direction_id` that the schedule lookup resolves
+  the terminal to (`trainDirectionId`).
+  - Loop lines match line-wide, like their ghost check.
+  - A non-loop group whose direction can't be resolved shows nothing rather than
+    an overstated line-wide count.
+- **Which trips count:** a confirmed cancellation counts when its scheduled
+  window overlaps the ghost window.
+
+The suffix is omitted entirely (not "no cancellations") when `observe-cta-rt`
+didn't poll continuously over the hour (`isCtaRtFeedHealthy`): "none" has to mean
+"none", not "not watching". It's also omitted for an hour that straddles the
+3 AM service-day rollover.
+
+**Firing is unchanged.** Cancellations never relax a gate. Instead, every ghost
+check (fired, shadow, or the gate that dropped it) is logged to
+`ghost_evaluations` with the cancelled trips and their vehicles-in-service
+equivalent (`cancelledActiveEquivalent`, the same unit as `expectedActive`).
+After ~2 weeks, the checks dropped *only* by the number-missing or steadiness
+gate with an equivalent ≥ 1.5 (`ghost_cancellation_backed_drops_24h` on
+Grafana) get hand-reviewed. If those are real, only those two gates may be
+loosened, and only when backed by cancellations. Minimum-observed, ramp-up and
+percentage-missing never are. Dry runs don't write the log.
+
 ## Why this approach
 
 The CTA publishes a schedule. Live vehicle positions are public. The interesting signal isn't either feed alone — it's the gap between them, sustained over a window long enough to rule out polling noise. That's a genuinely simple idea; almost everything in the code above is in service of *not* crying wolf.

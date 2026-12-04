@@ -180,6 +180,30 @@ function ctaRtMetrics(db, now) {
       out.push(point('cancellations_churn_10m', recent.train, { kind: 'train' }));
     }
   }
+  // Ghost checks vs CTA cancellations (ghost_evaluations, plan-12-4-26.md): the
+  // evidence for whether cancellations should ever relax the ghost gates.
+  if (tableExists(db, 'ghost_evaluations')) {
+    const since = now - DAY_MS;
+    for (const r of db
+      .prepare(
+        'SELECT kind, outcome, COUNT(*) AS n FROM ghost_evaluations WHERE ts >= ? GROUP BY kind, outcome',
+      )
+      .all(since))
+      out.push(point('ghost_evaluations_24h', r.n, { kind: r.kind, outcome: r.outcome }));
+    for (const r of db
+      .prepare(
+        `SELECT kind,
+                SUM(outcome = 'fired' AND cancelled_trips > 0) AS backed,
+                SUM(outcome = 'fired' AND cancelled_trips = 0) AS unannounced,
+                SUM(outcome IN ('below_abs_threshold', 'noisy_polling') AND cancelled_equiv >= 1.5) AS candidates
+         FROM ghost_evaluations WHERE ts >= ? GROUP BY kind`,
+      )
+      .all(since)) {
+      out.push(point('ghost_fired_with_cancellations_24h', r.backed, { kind: r.kind }));
+      out.push(point('ghost_fired_unannounced_24h', r.unannounced, { kind: r.kind }));
+      out.push(point('ghost_cancellation_backed_drops_24h', r.candidates, { kind: r.kind }));
+    }
+  }
   if (tableExists(db, 'cta_trip_cancellations')) {
     const { chicagoServiceDate, serviceSecondsOfDay, MIN_SEEN } = require('./ctaRtStore');
     const nowSec = serviceSecondsOfDay(now);

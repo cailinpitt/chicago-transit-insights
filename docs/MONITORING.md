@@ -73,6 +73,9 @@ All names carry the `cta_` prefix.
 | `cancellations_revoked_today`, `cancellations_withdrawn_today` | `kind` | Cancellations later seen running / gone from the feed before their scheduled start. Both should stay near 0; if not, the flag isn't reliable enough to post on |
 | `cancellation_lead_minutes` | `kind`, `stat` | Scheduled start − first seen, `p50` / `p90`, today. How far ahead CTA announces them |
 | `cancellations_churn_10m` | `kind` | Max − min cancelled count across polls in 10 min. Large swings = the flag flaps |
+| `ghost_evaluations_24h` | `kind`, `outcome` | Hourly ghost checks by outcome (`fired`, `shadow`, or the dropping gate), from `ghost_evaluations` (60-day rolloff) |
+| `ghost_fired_with_cancellations_24h`, `ghost_fired_unannounced_24h` | `kind` | Posted ghosts where CTA did / didn't cancel trips in that route, direction and hour |
+| `ghost_cancellation_backed_drops_24h` | `kind` | Ghost checks dropped by the number-missing or steadiness gate while CTA cancellations explained ≥ 1.5 vehicles: the candidates for relaxing those gates (docs/GHOSTING.md) |
 | `feed_oldest_row_age_seconds` | `feed` | Oldest stored row: `observations` ≈ 14–15 days, `metra-tripupdates` ≈ 7. Growth means retention stalled |
 | `feed_fetches_10m`, `feed_fetches_24h` | `feed`, `result` | Upstream HTTP attempts, `ok` / `error`. `sum(cta_feed_fetches_24h{feed=~"bus:.*"})` is this repo's Bus Tracker usage against the 100k/day key limit (other apps sharing the key aren't counted) |
 | `feed_last_ok_fetch_age_seconds` | `feed` | Seconds since that feed last answered successfully |

@@ -219,6 +219,36 @@ function getCancellations(
 
 const isConfirmed = (c) => c.seenCount >= MIN_SEEN && c.revokedTs == null;
 
+// Confirmed cancellations for every route of one mode on a service date,
+// grouped by route.
+function getCancellationsByRoute({ kind, serviceDate }, { db = getDb() } = {}) {
+  const rows = db
+    .prepare(
+      `SELECT trip_id AS tripId, route, direction_id AS directionId, direction,
+              sched_start_sec AS startSec, sched_end_sec AS endSec
+       FROM cta_trip_cancellations
+       WHERE kind = ? AND service_date = ? AND seen_count >= ? AND revoked_ts IS NULL`,
+    )
+    .all(kind, serviceDate, MIN_SEEN);
+  const byRoute = new Map();
+  for (const r of rows) {
+    if (!byRoute.has(r.route)) byRoute.set(r.route, []);
+    byRoute.get(r.route).push(r);
+  }
+  return byRoute;
+}
+
+// observe-cta-rt delivered polls continuously over the window. Without that,
+// "no cancellations" can't be told apart from "not watching".
+function isCtaRtFeedHealthy(now, windowMs, { db = getDb() } = {}) {
+  const { isFeedHealthy } = require('../metra/cancellations');
+  const ts = db
+    .prepare('SELECT ts FROM cta_rt_polls WHERE ts >= ?')
+    .pluck()
+    .all(now - windowMs);
+  return isFeedHealthy(ts, now, { windowMs, maxStaleMs: 5 * 60 * 1000, maxGapMs: 8 * 60 * 1000 });
+}
+
 // Cancelled trips expressed as vehicles-in-service over [fromSec, toSec)
 // (seconds of the service day): each trip's overlap with the window ÷ window
 // length. The same area-under-the-curve unit as the ghost detectors'
@@ -246,5 +276,7 @@ module.exports = {
   recordCtaRtPoll,
   getCancellations,
   isConfirmed,
+  getCancellationsByRoute,
+  isCtaRtFeedHealthy,
   cancelledActiveEquivalent,
 };
