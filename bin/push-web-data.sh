@@ -48,6 +48,13 @@ node "$CTA_INSIGHTS/bin/export-web.js" "$WORK/alerts.json" --shards "$WORK"
 node "$CTA_INSIGHTS/bin/export-accessibility.js" "$WORK/accessibility.json"
 node "$CTA_INSIGHTS/bin/export-daily.js" "$WORK/daily-counts.json"
 node "$CTA_INSIGHTS/bin/export-csv.js" "$WORK/alerts.json" "$WORK/alerts.csv"
+# CTA trip cancellations (docs/CTA_GTFS_RT.md). Additive: a failure here must not
+# block the alerts publish, so it's skipped rather than fatal.
+CANCELLATIONS=1
+if ! node "$CTA_INSIGHTS/bin/export-cancellations.js" "$WORK/cancellations.json"; then
+  echo "push-web-data: WARN export-cancellations failed; publishing without cancellations.json" >&2
+  CANCELLATIONS=0
+fi
 
 # 2. Change detection: bail if all files match the last successful upload.
 changed=0
@@ -56,6 +63,9 @@ for f in alerts.json accessibility.json daily-counts.json alerts.csv; do
     changed=1
   fi
 done
+if [ "$CANCELLATIONS" -eq 1 ] && ! cmp -s "$WORK/cancellations.json" "$LAST/cancellations.json" 2>/dev/null; then
+  changed=1
+fi
 if [ "$changed" -eq 0 ]; then
   echo "push-web-data: no change, skipping upload + rebuild"
   exit 0
@@ -130,6 +140,11 @@ for f in alerts.json accessibility.json daily-counts.json alerts.csv \
     --s3-no-check-bucket \
     --header-upload "$SHORT_TTL"
 done
+if [ "$CANCELLATIONS" -eq 1 ]; then
+  rclone copyto "$WORK/cancellations.json" "$REMOTE/cancellations.json" \
+    --s3-no-check-bucket \
+    --header-upload "$SHORT_TTL"
+fi
 
 # 3b. All-time per-line files. Each changes only when its line gets a new
 #     incident; rclone copy transfers just the files that actually differ, and
@@ -165,6 +180,7 @@ cp "$WORK/alerts.json" "$LAST/alerts.json"
 cp "$WORK/accessibility.json" "$LAST/accessibility.json"
 cp "$WORK/daily-counts.json" "$LAST/daily-counts.json"
 cp "$WORK/alerts.csv" "$LAST/alerts.csv"
+if [ "$CANCELLATIONS" -eq 1 ]; then cp "$WORK/cancellations.json" "$LAST/cancellations.json"; fi
 echo "push-web-data: uploaded to $REMOTE"
 
 # 4. Trigger a rebuild so prerendered OG cards pick up new

@@ -133,6 +133,22 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
   `cancelledRunningNow` in `src/shared/ghostCancellations.js`; shown only when
   > 0 and the feed was polled continuously for 10 min. docs/GAPS.md,
   docs/ALERTS.md.
+- **Website cancellation stats.** `bin/export-cancellations.js` (run by
+  `bin/push-web-data.sh`) publishes `cancellations.json` to the R2 data origin:
+  per service day (last 90), per train line (full names, as in `alerts.json`) and
+  bus route, `cancelled` (confirmed) vs `scheduled`, with `by_hour` and a
+  day-level `coverage`.
+  - **Denominators are snapshotted** into `cta_scheduled_trips_daily` while
+    `schedule.sqlite` still covers the date (yesterday and today). Poll counts go
+    into `cta_rt_daily_coverage` before `cta_rt_polls` rolls off. Both are kept
+    forever.
+  - **Coverage** is measured from the service day's 3 AM start, so the first day
+    (tracking began 14:26) reads as partial.
+  - **Non-fatal:** an export failure skips the file; the alerts publish goes
+    ahead.
+  - **Site:** shown on CTA line and bus route pages (chicago-transit-alerts
+    `CtaCancellationStats`). Summary figures use completed service days only; the
+    in-progress day is a faded "so far" bar.
 - **Service-cut heads-up** (trains, **record-only**). After each train-pulse
   run, `runServiceCuts` in `bin/train/pulse.js` checks every line and direction
   for CTA having cancelled **≥ 3 and ≥ 30%** of the departures scheduled in the

@@ -634,6 +634,27 @@ function scheduledTrainDepartures(line, serviceDate, fromSec, toSec) {
   return _departuresStmt ? _departuresStmt.all(serviceDate, gtfsId, fromSec, toSec) : null;
 }
 
+// Trips scheduled per route on `serviceDate` (YYYYMMDD), bus and rail:
+// [{ mode: 'bus'|'rail', route (GTFS route_id), scheduled }]. Null when the
+// schedule DB doesn't cover the date or predates sched_service_dates.
+function scheduledTripCounts(serviceDate) {
+  const db = schedDb();
+  if (!db) return null;
+  try {
+    const rows = db
+      .prepare(
+        `SELECT t.mode AS mode, t.route AS route, COUNT(*) AS scheduled
+         FROM sched_trips t
+         JOIN sched_service_dates d ON d.service_id = t.service_id AND d.date = ?
+         GROUP BY t.mode, t.route`,
+      )
+      .all(serviceDate);
+    return rows.length > 0 ? rows : null;
+  } catch {
+    return null;
+  }
+}
+
 // [{ lat, lon }] of the terminals a rail direction runs toward: every pattern
 // with at least `minShare` of the busiest pattern's trips, so both Green Line
 // southbound branches are named but Blue's UIC-Halsted short-turns aren't.
@@ -760,6 +781,7 @@ module.exports = {
   schedTrip,
   trainDirectionId,
   scheduledTrainDepartures,
+  scheduledTripCounts,
   trainDirectionTerminals,
   scheduledTraverseMin,
   deviationFromStops,

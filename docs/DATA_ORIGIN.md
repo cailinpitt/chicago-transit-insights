@@ -9,7 +9,8 @@ The incident data is published as **bounded shards** rather than one growing
 file: `alerts-recent.json` (active + last 93 days), the monthly archive shards
 `alerts/<YYYY-MM>.json`, all-time per-line files `incidents/by-line/<key>.json`,
 the `alerts-index.json` manifest, and precomputed `aggregates.json` — alongside
-`daily-counts.json` and `alerts.csv`. The legacy full-history `alerts.json` is
+`daily-counts.json`, `alerts.csv`, and `cancellations.json` (CTA trip
+cancellations; docs/CTA_GTFS_RT.md). The legacy full-history `alerts.json` is
 still published but deprecated (see the site's `public/data/CHANGELOG.md`); the
 build reassembles it from the shards rather than depending on the published copy.
 

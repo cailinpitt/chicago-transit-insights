@@ -420,6 +420,23 @@ function db() {
     CREATE INDEX IF NOT EXISTS idx_service_cuts_open ON service_cuts(kind, line, closed_ts);
     CREATE INDEX IF NOT EXISTS idx_service_cuts_opened ON service_cuts(opened_ts);
 
+    -- Daily denominators for the published cancellation rates
+    -- (bin/export-cancellations.js): trips scheduled per route per service
+    -- date, snapshotted from schedule.sqlite while it still covers that date,
+    -- and observe-cta-rt polls per service date (cta_rt_polls rolls off at 7
+    -- days). Kept forever.
+    CREATE TABLE IF NOT EXISTS cta_scheduled_trips_daily (
+      service_date TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      route TEXT NOT NULL,
+      scheduled INTEGER NOT NULL,
+      PRIMARY KEY (service_date, kind, route)
+    );
+    CREATE TABLE IF NOT EXISTS cta_rt_daily_coverage (
+      service_date TEXT PRIMARY KEY,
+      polls INTEGER NOT NULL
+    );
+
     -- One row per observe-cta-rt tick: feed health and agreement with the
     -- Tracker snapshot of the same moment (export-metrics). 7-day rolloff.
     CREATE TABLE IF NOT EXISTS cta_rt_polls (

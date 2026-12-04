@@ -238,6 +238,65 @@ function getCancellationsByRoute({ kind, serviceDate }, { db = getDb() } = {}) {
   return byRoute;
 }
 
+// --- Daily cancellation-rate inputs (bin/export-cancellations.js) ---
+
+// Upsert one service date's scheduled-trip counts: [{ kind, route, scheduled }].
+function snapshotScheduledTrips(serviceDate, counts, { db = getDb() } = {}) {
+  const upsert = db.prepare(
+    `INSERT INTO cta_scheduled_trips_daily (service_date, kind, route, scheduled)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT (service_date, kind, route) DO UPDATE SET scheduled = excluded.scheduled`,
+  );
+  db.transaction(() => {
+    for (const c of counts) upsert.run(serviceDate, c.kind, String(c.route), c.scheduled);
+  })();
+}
+
+// Fold cta_rt_polls (7-day rolloff) into per-service-date poll counts, never
+// lowering a stored count (an older day's polls may already be partly gone).
+function updateDailyCoverage({ db = getDb() } = {}) {
+  const byDate = new Map();
+  for (const ts of db.prepare('SELECT ts FROM cta_rt_polls').pluck().all()) {
+    const d = chicagoServiceDate(ts);
+    byDate.set(d, (byDate.get(d) || 0) + 1);
+  }
+  const upsert = db.prepare(
+    `INSERT INTO cta_rt_daily_coverage (service_date, polls) VALUES (?, ?)
+     ON CONFLICT (service_date) DO UPDATE SET polls = MAX(polls, excluded.polls)`,
+  );
+  db.transaction(() => {
+    for (const [d, n] of byDate) upsert.run(d, n);
+  })();
+}
+
+// Confirmed cancellations per (service_date, kind, route, hour of scheduled
+// start on the Chicago clock) since `sinceDate`, plus the stored denominators.
+function readDailyCancellationInputs(sinceDate, { db = getDb() } = {}) {
+  return {
+    cancellations: db
+      .prepare(
+        `SELECT service_date AS serviceDate, kind, route,
+                CASE WHEN sched_start_sec IS NULL THEN NULL ELSE (sched_start_sec / 3600) % 24 END AS hour,
+                COUNT(*) AS n
+         FROM cta_trip_cancellations
+         WHERE service_date >= ? AND seen_count >= ? AND revoked_ts IS NULL
+         GROUP BY service_date, kind, route, hour`,
+      )
+      .all(sinceDate, MIN_SEEN),
+    scheduled: db
+      .prepare(
+        `SELECT service_date AS serviceDate, kind, route, scheduled
+         FROM cta_scheduled_trips_daily WHERE service_date >= ?`,
+      )
+      .all(sinceDate),
+    coverage: db
+      .prepare(
+        'SELECT service_date AS serviceDate, polls FROM cta_rt_daily_coverage WHERE service_date >= ?',
+      )
+      .all(sinceDate),
+  };
+}
+
 // An episode closes once it has gone this long without matching.
 const SERVICE_CUT_CLOSE_MS = 6 * 60 * 1000;
 
@@ -343,6 +402,9 @@ module.exports = {
   getCancellationsByRoute,
   isCtaRtFeedHealthy,
   recordServiceCuts,
+  snapshotScheduledTrips,
+  updateDailyCoverage,
+  readDailyCancellationInputs,
   SERVICE_CUT_CLOSE_MS,
   cancelledActiveEquivalent,
 };
