@@ -6,8 +6,12 @@ const argv = require('minimist')(process.argv.slice(2));
 const { LINE_COLORS, LINE_NAMES } = require('../../src/train/api');
 const { loadTrainHeatmap, loadGapLeaderboard, rangeForWindow } = require('../../src/shared/recap');
 const { renderHeatmap, renderGapChart } = require('../../src/map');
-const { loginTrain, postWithImage } = require('../../src/train/bluesky');
+const { loginTrain, postWithImage, postText } = require('../../src/train/bluesky');
 const { setup, writeDryRunAsset, runBin } = require('../../src/shared/runBin');
+const {
+  loadCancellationRecap,
+  buildCancellationReplyText,
+} = require('../../src/shared/cancellationRecap');
 const {
   buildPostText,
   buildAltText,
@@ -15,6 +19,7 @@ const {
   buildGapReplyAlt,
 } = require('../../src/shared/recapPost');
 const trainLines = require('../../src/train/data/trainLines.json');
+const { normalizeTrainLine } = require('../../src/shared/observationDescribe');
 
 const MIN_COUNT = { week: 3, month: 3 };
 const RENDER_CAP = 40;
@@ -30,6 +35,12 @@ function stripLineParens(label) {
   const tokens = m[2].split('/').map((t) => t.trim());
   return tokens.every((t) => LINE_NAME_SET.has(t)) ? m[1] : label;
 }
+
+// cancellationRecap keys trains by full line name ('brown'); LINE_NAMES by code.
+const LINE_NAME_BY_FULL = Object.fromEntries(
+  Object.entries(LINE_NAMES).map(([code, name]) => [normalizeTrainLine(code), name]),
+);
+const trainLineLabel = (line) => LINE_NAME_BY_FULL[line] || line;
 
 function formatTrainLines(routes) {
   if (!routes || routes.length === 0) return '';
@@ -125,6 +136,17 @@ async function main() {
     });
   }
 
+  // CTA trip cancellations (realtime feed) over the window's fully observed days.
+  const cancelRecap = loadCancellationRecap({ kind: 'train', since, until });
+  const cancelText = cancelRecap
+    ? buildCancellationReplyText({
+        mode: 'train',
+        windowLabel,
+        recap: cancelRecap,
+        formatRoute: trainLineLabel,
+      })
+    : null;
+
   if (argv['dry-run']) {
     const outPath = writeDryRunAsset(image, `heatmap-train-${window}-${Date.now()}.jpg`);
     console.log(`\n--- DRY RUN ---\n${text}\n\nAlt: ${alt}\nImage: ${outPath}`);
@@ -134,12 +156,18 @@ async function main() {
     } else {
       console.log('\n(no gap reply — no gaps in window)');
     }
+    console.log(
+      cancelText
+        ? `\n--- DRY RUN (cancellation reply) ---\n${cancelText}`
+        : '\n(no cancellation reply — no fully tracked days in window)',
+    );
     return;
   }
 
   const agent = await loginTrain();
   const primary = await postWithImage(agent, text, image, alt);
   console.log(`Posted: ${primary.url}`);
+  let parent = primary;
 
   if (hasGapReply) {
     const replyRef = {
@@ -148,6 +176,15 @@ async function main() {
     };
     const reply = await postWithImage(agent, gapText, gapImage, gapAlt, replyRef);
     console.log(`Gap reply: ${reply.url}`);
+    parent = reply;
+  }
+
+  if (cancelText) {
+    const reply = await postText(agent, cancelText, {
+      root: { uri: primary.uri, cid: primary.cid },
+      parent: { uri: parent.uri, cid: parent.cid },
+    });
+    console.log(`Cancellation reply: ${reply.url}`);
   }
 }
 

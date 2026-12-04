@@ -5,8 +5,12 @@ const argv = require('minimist')(process.argv.slice(2));
 
 const { loadBusHeatmap, loadGapLeaderboard, rangeForWindow } = require('../../src/shared/recap');
 const { renderHeatmap, renderGapChart } = require('../../src/map');
-const { loginBus, postWithImage } = require('../../src/bus/bluesky');
+const { loginBus, postWithImage, postText } = require('../../src/bus/bluesky');
 const { setup, writeDryRunAsset, runBin } = require('../../src/shared/runBin');
+const {
+  loadCancellationRecap,
+  buildCancellationReplyText,
+} = require('../../src/shared/cancellationRecap');
 const {
   buildPostText,
   buildAltText,
@@ -105,6 +109,17 @@ async function main() {
     });
   }
 
+  // CTA trip cancellations (realtime feed) over the window's fully observed days.
+  const cancelRecap = loadCancellationRecap({ kind: 'bus', since, until });
+  const cancelText = cancelRecap
+    ? buildCancellationReplyText({
+        mode: 'bus',
+        windowLabel,
+        recap: cancelRecap,
+        formatRoute: formatBusRoute,
+      })
+    : null;
+
   if (argv['dry-run']) {
     const outPath = writeDryRunAsset(image, `heatmap-bus-${window}-${Date.now()}.jpg`);
     console.log(`\n--- DRY RUN ---\n${text}\n\nAlt: ${alt}\nImage: ${outPath}`);
@@ -114,12 +129,18 @@ async function main() {
     } else {
       console.log('\n(no gap reply — no gaps in window)');
     }
+    console.log(
+      cancelText
+        ? `\n--- DRY RUN (cancellation reply) ---\n${cancelText}`
+        : '\n(no cancellation reply — no fully tracked days in window)',
+    );
     return;
   }
 
   const agent = await loginBus();
   const primary = await postWithImage(agent, text, image, alt);
   console.log(`Posted: ${primary.url}`);
+  let parent = primary;
 
   if (hasGapReply) {
     const replyRef = {
@@ -128,6 +149,15 @@ async function main() {
     };
     const reply = await postWithImage(agent, gapText, gapImage, gapAlt, replyRef);
     console.log(`Gap reply: ${reply.url}`);
+    parent = reply;
+  }
+
+  if (cancelText) {
+    const reply = await postText(agent, cancelText, {
+      root: { uri: primary.uri, cid: primary.cid },
+      parent: { uri: parent.uri, cid: parent.cid },
+    });
+    console.log(`Cancellation reply: ${reply.url}`);
   }
 }
 

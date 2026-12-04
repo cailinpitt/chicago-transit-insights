@@ -149,6 +149,17 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
   - **Site:** shown on CTA line and bus route pages (chicago-transit-alerts
     `CtaCancellationStats`). Summary figures use completed service days only; the
     in-progress day is a faded "so far" bar.
+- **Weekly/monthly recaps** (bus + train): a third post in the recap thread,
+  after the gap-chart reply, gives trips CTA cancelled as a share of trips
+  scheduled (`src/shared/cancellationRecap.js`).
+  - **Days counted:** the window's service dates (weekly = the prior
+    Sunday–Saturday) with at least `FULL_COVERAGE` (95%) feed coverage. "Based
+    on N of M days fully tracked" when some fall short; no reply when none
+    qualify.
+  - **Trains:** every line's rate, then the lines with none.
+  - **Buses:** the systemwide rate, then the highest-rate routes with at least
+    100 scheduled trips in the window.
+  - Rows shed to fit 300 graphemes.
 - **Service-cut heads-up** (trains, **record-only**). After each train-pulse
   run, `runServiceCuts` in `bin/train/pulse.js` checks every line and direction
   for CTA having cancelled **≥ 3 and ≥ 30%** of the departures scheduled in the

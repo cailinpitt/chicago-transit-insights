@@ -2,6 +2,7 @@
 // cta_trip_cancellations, cta_vehicle_trips, cta_rt_polls. docs/CTA_GTFS_RT.md.
 
 const { getDb } = require('./history');
+const { chicagoWallTime } = require('./chicagoTime');
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -240,6 +241,32 @@ function getCancellationsByRoute({ kind, serviceDate }, { db = getDb() } = {}) {
 
 // --- Daily cancellation-rate inputs (bin/export-cancellations.js) ---
 
+// A day polled at least this fully counts as complete (website + recaps).
+const FULL_COVERAGE = 0.95;
+const POLL_INTERVAL_MS = 30 * 1000;
+
+// The service day YYYYMMDD runs 3 AM to 3 AM Chicago time.
+function serviceDayStartMs(date) {
+  return chicagoWallTime(
+    +date.slice(0, 4),
+    +date.slice(4, 6),
+    +date.slice(6, 8),
+    3,
+    0,
+    0,
+  ).getTime();
+}
+
+// Share of the service day observe-cta-rt actually polled, measured against
+// the part of the day that had happened by `now`. The first day (tracking
+// began 14:26) reads as partial, which it is: earlier cancellations were missed.
+function coverageFor(date, polls, now) {
+  const start = serviceDayStartMs(date);
+  const end = Math.min(start + DAY_MS, now);
+  if (!(end > start)) return null;
+  return Math.min(1, Math.round((polls / ((end - start) / POLL_INTERVAL_MS)) * 1000) / 1000);
+}
+
 // Upsert one service date's scheduled-trip counts: [{ kind, route, scheduled }].
 function snapshotScheduledTrips(serviceDate, counts, { db = getDb() } = {}) {
   const upsert = db.prepare(
@@ -402,6 +429,9 @@ module.exports = {
   getCancellationsByRoute,
   isCtaRtFeedHealthy,
   recordServiceCuts,
+  FULL_COVERAGE,
+  serviceDayStartMs,
+  coverageFor,
   snapshotScheduledTrips,
   updateDailyCoverage,
   readDailyCancellationInputs,

@@ -14,38 +14,16 @@ const Path = require('node:path');
 const { scheduledTripCounts } = require('../src/shared/gtfs');
 const { routeOf } = require('../src/shared/ctaRt');
 const { normalizeTrainLine } = require('../src/shared/observationDescribe');
-const { chicagoWallTime } = require('../src/shared/chicagoTime');
 const store = require('../src/shared/ctaRtStore');
+
+const { coverageFor, serviceDayStartMs } = store;
 
 // First observe-cta-rt poll in production.
 const CTA_RT_DATA_START_TS = Date.parse('2026-12-04T20:26:03Z');
 const WINDOW_DAYS = 90;
-const POLL_INTERVAL_MS = 30 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const ymd = (d) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
-
-// The service day YYYYMMDD runs 3 AM to 3 AM Chicago time.
-function serviceDayStartMs(date) {
-  return chicagoWallTime(
-    +date.slice(0, 4),
-    +date.slice(4, 6),
-    +date.slice(6, 8),
-    3,
-    0,
-    0,
-  ).getTime();
-}
-
-// Share of the service day observe-cta-rt actually polled, measured against
-// the part of the day that had happened by `now`. The first day (tracking
-// began 14:26) reads as partial, which it is: earlier cancellations were missed.
-function coverageFor(date, polls, now) {
-  const start = serviceDayStartMs(date);
-  const end = Math.min(start + DAY_MS, now);
-  if (!(end > start)) return null;
-  return Math.min(1, Math.round((polls / ((end - start) / POLL_INTERVAL_MS)) * 1000) / 1000);
-}
 
 // Snapshot scheduled-trip counts for yesterday and today while the schedule
 // DB still covers them.
