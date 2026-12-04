@@ -10,7 +10,10 @@ checks green.
 The metric schema matches atlanta-transit-insights (`marta_` prefix there,
 `cta_` here), so both dashboards come from one generator:
 `scripts/grafana/build-dashboard.py` in that repo (`... cta out.json`). Edit
-the generator, not the Grafana UI; publishing overwrites the dashboard.
+the generator, not the Grafana UI; publishing overwrites the dashboard. Its
+CTA-only "CTA GTFS-realtime (cancellations)" row and the cancellation panels on
+the per-mode train/bus dashboards (`build-mode-dashboards.py`) chart the
+`cta-rt` / `cancellation*` metrics below.
 
 ## How it works
 
