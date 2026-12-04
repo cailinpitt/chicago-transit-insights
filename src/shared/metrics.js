@@ -142,6 +142,96 @@ function feedMetrics(db, now) {
   return out;
 }
 
+// --- CTA GTFS-realtime: feed health, Tracker agreement, cancellations ---
+// (cta_rt_polls + cta_trip_cancellations, written by scripts/observeCtaRt.js;
+// docs/CTA_GTFS_RT.md.)
+function ctaRtMetrics(db, now) {
+  const out = [];
+  if (tableExists(db, 'cta_rt_polls')) {
+    const latest = db.prepare('SELECT * FROM cta_rt_polls ORDER BY ts DESC LIMIT 1').get();
+    if (latest && latest.ts >= now - 2 * HOUR_MS) {
+      out.push(
+        point('feed_last_observation_age_seconds', (now - latest.ts) / 1000, { feed: 'cta-rt' }),
+      );
+      out.push(point('feed_vehicles_last_poll', latest.bus_vehicles, { feed: 'cta-rt-bus' }));
+      out.push(point('feed_vehicles_last_poll', latest.train_vehicles, { feed: 'cta-rt-train' }));
+      for (const [kind, tracker, matched, rt] of [
+        ['bus', latest.bus_tracker, latest.bus_matched, latest.bus_vehicles],
+        ['train', latest.train_tracker, latest.train_matched, latest.train_vehicles],
+      ]) {
+        if (tracker > 0)
+          out.push(
+            point('rt_tracker_match_ratio', matched / tracker, { feed: kind, of: 'tracker' }),
+          );
+        if (rt > 0 && tracker != null)
+          out.push(point('rt_tracker_match_ratio', matched / rt, { feed: kind, of: 'rt' }));
+      }
+    }
+    const recent = db
+      .prepare(
+        `SELECT COUNT(*) AS polls, MAX(bus_canceled) - MIN(bus_canceled) AS bus,
+                MAX(train_canceled) - MIN(train_canceled) AS train
+         FROM cta_rt_polls WHERE ts >= ?`,
+      )
+      .get(now - 10 * MIN_MS);
+    if (recent.polls > 0) {
+      out.push(point('feed_polls_10m', recent.polls, { feed: 'cta-rt' }));
+      out.push(point('cancellations_churn_10m', recent.bus, { kind: 'bus' }));
+      out.push(point('cancellations_churn_10m', recent.train, { kind: 'train' }));
+    }
+  }
+  if (tableExists(db, 'cta_trip_cancellations')) {
+    const { chicagoServiceDate, serviceSecondsOfDay, MIN_SEEN } = require('./ctaRtStore');
+    const nowSec = serviceSecondsOfDay(now);
+    const rows = db
+      .prepare(
+        `SELECT kind, route, sched_start_sec AS startSec, sched_end_sec AS endSec,
+                first_seen_ts AS firstSeen, last_seen_ts AS lastSeen, revoked_ts AS revoked
+         FROM cta_trip_cancellations WHERE service_date = ? AND seen_count >= ?`,
+      )
+      .all(chicagoServiceDate(now), MIN_SEEN);
+    for (const kind of ['bus', 'train']) {
+      const mine = rows.filter((r) => r.kind === kind);
+      const confirmed = mine.filter((r) => r.revoked == null);
+      const byRoute = new Map();
+      for (const r of confirmed) byRoute.set(r.route, (byRoute.get(r.route) || 0) + 1);
+      for (const [route, n] of byRoute)
+        out.push(point('cancellations_today', n, { kind, route, name: routeName(kind, route) }));
+      out.push(point('cancellations_today_total', confirmed.length, { kind }));
+      out.push(point('cancellations_revoked_today', mine.length - confirmed.length, { kind }));
+      out.push(
+        point(
+          'cancellations_active_now',
+          confirmed.filter((r) => r.startSec <= nowSec && nowSec < r.endSec).length,
+          { kind },
+        ),
+      );
+      // Gone from the feed before its scheduled start: CTA reversed it quietly.
+      out.push(
+        point(
+          'cancellations_withdrawn_today',
+          confirmed.filter(
+            (r) =>
+              r.startSec != null &&
+              r.lastSeen < now - 5 * MIN_MS &&
+              serviceSecondsOfDay(r.lastSeen) < r.startSec - 300,
+          ).length,
+          { kind },
+        ),
+      );
+      const leads = confirmed
+        .filter((r) => r.startSec != null)
+        .map((r) => (r.startSec - serviceSecondsOfDay(r.firstSeen)) / 60)
+        .sort((a, b) => a - b);
+      if (leads.length > 0) {
+        out.push(point('cancellation_lead_minutes', quantile(leads, 0.5), { kind, stat: 'p50' }));
+        out.push(point('cancellation_lead_minutes', quantile(leads, 0.9), { kind, stat: 'p90' }));
+      }
+    }
+  }
+  return out;
+}
+
 // Upstream HTTP attempts per feed (feed_fetches, from src/shared/feedFetches.js
 // in the bus/train/metra API clients).
 function feedFetchMetrics(db, now) {
@@ -390,6 +480,7 @@ function toLineProtocol(points, nowMs) {
 function collectDbMetrics(db, { now = Date.now() } = {}) {
   return [
     ...feedMetrics(db, now),
+    ...ctaRtMetrics(db, now),
     ...feedFetchMetrics(db, now),
     ...postMetrics(db, now),
     ...detectionMetrics(db, now),

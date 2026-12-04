@@ -1,7 +1,14 @@
-const axios = require('axios');
-const GtfsRt = require('gtfs-realtime-bindings');
-const { withRetry } = require('../shared/retry');
-const { trackFetch } = require('../shared/feedFetches');
+const {
+  fetchFeed: fetchGtfsRt,
+  longToNum,
+  secondsToMs,
+  relName,
+  translatedText,
+  TRIP_REL,
+  STOP_REL,
+  ALERT_CAUSE,
+  ALERT_EFFECT,
+} = require('../shared/gtfsRt');
 const { recordMetraObservations, recordMetraTripUpdates } = require('../shared/observations');
 
 // Metra GTFS-realtime feeds. Protocol Buffers (GTFS-rt v2.0), refreshed ~30s,
@@ -9,57 +16,14 @@ const { recordMetraObservations, recordMetraTripUpdates } = require('../shared/o
 // gtfsapi.metrarail.com was retired 2025-11-01 — this is the current host.
 const BASE = 'https://gtfspublic.metrarr.com/gtfs/public';
 
-const { transit_realtime } = GtfsRt;
-const FeedMessage = transit_realtime.FeedMessage;
-
-// protobufjs decodes 64-bit fields as Long objects; everything downstream wants
-// plain numbers (epoch seconds). Null-safe.
-function longToNum(v) {
-  if (v == null) return null;
-  if (typeof v === 'number') return v;
-  if (typeof v.toNumber === 'function') return v.toNumber();
-  const n = Number(v);
-  return Number.isNaN(n) ? null : n;
-}
-
-function secondsToMs(sec) {
-  return sec == null ? null : sec * 1000;
-}
-
-// Reverse an enum-values object ({SCHEDULED:0,…}) into name lookups so we store
-// readable strings ('CANCELED') instead of opaque ints. Built once.
-function reverseEnum(enumObj) {
-  const out = {};
-  for (const [name, val] of Object.entries(enumObj)) out[val] = name;
-  return out;
-}
-const TRIP_REL = reverseEnum(transit_realtime.TripDescriptor.ScheduleRelationship);
-const STOP_REL = reverseEnum(transit_realtime.TripUpdate.StopTimeUpdate.ScheduleRelationship);
-const ALERT_CAUSE = reverseEnum(transit_realtime.Alert.Cause);
-const ALERT_EFFECT = reverseEnum(transit_realtime.Alert.Effect);
-
-const relName = (map, v) => (v == null ? null : (map[v] ?? String(v)));
-
-// First-translation text from a GTFS-rt TranslatedString (Metra publishes 'en').
-function translatedText(ts) {
-  const t = ts?.translation?.[0];
-  return t?.text ?? null;
-}
-
 async function fetchFeed(path) {
   if (!process.env.METRA_API_KEY) throw new Error('METRA_API_KEY is not set');
-  const { data } = await withRetry(
-    () =>
-      trackFetch(`metra:${path}`, () =>
-        axios.get(`${BASE}/${path}`, {
-          params: { api_token: process.env.METRA_API_KEY },
-          responseType: 'arraybuffer',
-          timeout: 15000,
-        }),
-      ),
-    { label: `Metra ${path}` },
-  );
-  return FeedMessage.decode(new Uint8Array(data));
+  return fetchGtfsRt({
+    url: `${BASE}/${path}`,
+    params: { api_token: process.env.METRA_API_KEY },
+    feed: `metra:${path}`,
+    label: `Metra ${path}`,
+  });
 }
 
 // --- Normalizers (pure; one per feed entity type) ---

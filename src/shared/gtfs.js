@@ -577,6 +577,26 @@ function schedStopsByTrip(route, startSec) {
   return byTrip;
 }
 
+// One trip's schedule facts from sched_trips (all bus + rail trips), or null
+// when the DB is absent or predates the table.
+let _schedTripStmt;
+function schedTrip(tripId) {
+  const db = schedDb();
+  if (!db || tripId == null) return null;
+  if (_schedTripStmt === undefined) {
+    try {
+      _schedTripStmt = db.prepare(
+        `SELECT route, mode, direction_id AS directionId, direction, service_id AS serviceId,
+                start_sec AS startSec, end_sec AS endSec
+         FROM sched_trips WHERE trip_id = ?`,
+      );
+    } catch {
+      _schedTripStmt = null;
+    }
+  }
+  return _schedTripStmt?.get(String(tripId)) ?? null;
+}
+
 // Seconds since midnight in Chicago wall-clock for `now`. Matches the base of
 // GTFS scheduled times (and stst) for daytime trips; the plausibility cap above
 // absorbs the after-midnight service-day wrap that this doesn't model.
@@ -685,6 +705,7 @@ function scheduledTraverseMin({ route, schedStartSec } = {}, from, to) {
 module.exports = {
   loadIndex,
   scheduleDeviationMin,
+  schedTrip,
   scheduledTraverseMin,
   deviationFromStops,
   chicagoSecondsOfDay,

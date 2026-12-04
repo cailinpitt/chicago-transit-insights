@@ -42,6 +42,7 @@
     "train-recap": "node bin/train/recap.js",
     "train-recap:dry": "node bin/train/recap.js --dry-run",
     "observe-buses": "node scripts/observeBuses.js",
+    "observe-cta-rt": "node scripts/observeCtaRt.js",
     "ghosts": "node bin/bus/ghosts.js",
     "ghosts:dry": "node bin/bus/ghosts.js --dry-run",
     "train-ghosts": "node bin/train/ghosts.js",

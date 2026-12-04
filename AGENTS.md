@@ -27,8 +27,14 @@ transit-quality posts. **Cron-driven, no daemon.** Each
   posting + frontend are phased in `plan-6-9-26.md` (repo root). See
   `docs/METRA.md`.
 
+- **CTA GTFS-realtime** (`scripts/observeCtaRt.js`, `src/shared/ctaRt{,Store}.js`)
+  records CTA trip **cancellations** (trains included — Train Tracker has none)
+  and vehicle→`trip_id` bindings. It does NOT write positions: Bus/Train Tracker
+  stay the position source. Phased plan in `plan-12-4-26.md`; see
+  `docs/CTA_GTFS_RT.md`.
+
 **Read first**: `README.md`, `cron/crontab.txt` (what runs when, with stagger
-comments), `docs/{ALERTS,BUNCHING,GAPS,GHOSTING,SPEEDMAP,METRA}.md`.
+comments), `docs/{ALERTS,BUNCHING,GAPS,GHOSTING,SPEEDMAP,METRA,CTA_GTFS_RT}.md`.
 
 ## Hard rules
 
@@ -133,6 +139,18 @@ Brief list; deeper rationale in the linked deep-dives.
   = 0` on every update, so delay is computed as `predicted_arr − scheduled`
   (`src/metra/delays.js`), never read off the feed.
 
+- **CTA cancellation semantics.** Join on `canonicalTripId` (bus detours and
+  some bus cancellations carry the static id only in
+  `modified_trip.affected_trip_id`). Confirmed = `seen_count >= 2` and not
+  revoked; revoke ONLY when a vehicle reports running the trip — bus
+  predictions for upcoming block trips would otherwise un-cancel real
+  cancellations. Rail-only `direction_id`: protobufjs defaults absent fields to
+  0, so check `Object.hasOwn` (see `src/shared/ctaRt.js`).
+- **Grafana tracks every data source and detector.** New feeds, tables, and
+  detectors get exporter metrics (`src/shared/metrics.js`) AND panels in the
+  dashboard generator (`scripts/grafana/` in atlanta-transit-insights) in the
+  same change.
+
 ### Held-train + multi-signal correlation (post-2026-05-03)
 
 Pulse can't see "held trains still pinging from a stopped state." Two
@@ -173,6 +191,7 @@ Four cases (pulse-first/CTA-first/pulse-only/CTA-only) detailed in
 | GTFS index lookups / build | `src/shared/gtfs.js`, `scripts/fetch-gtfs.js` |
 | Bus / Train API | `src/bus/api.js`, `src/train/api.js` |
 | Metra API / feed decode | `src/metra/api.js` (GTFS-rt protobuf), `scripts/observeMetra.js` |
+| CTA GTFS-rt (cancellations, trip binding) | `src/shared/{gtfsRt,ctaRt,ctaRtStore}.js`, `scripts/observeCtaRt.js`, `sched_trips` in `scripts/fetch-gtfs.js` |
 | Metra schedule index + line/station geometry | `scripts/fetch-metra-gtfs.js`, `src/metra/data/*` |
 | Metra line metadata | `src/metra/lines.js` |
 | Metra cancellations + delays (hourly rollup) | `src/metra/{cancellations,delays}.js`, `bin/metra/cancellations.js`, `src/metra/schedule.js` |
@@ -225,6 +244,7 @@ detection at synthetic `now` against historical observations
 `.env` at repo root (see `.env.example`):
 
 - `CTA_TRAIN_KEY`, `CTA_BUS_KEY`, `MAPBOX_TOKEN`
+- `CTA_GTFS_RT_KEY` — CTA GTFS-realtime key (`key` query param), separate from the Tracker keys
 - `METRA_API_KEY` — Metra GTFS-realtime token (`api_token` query param)
 - `BLUESKY_SERVICE` (optional, default `https://bsky.social`)
 - `BLUESKY_{BUS,TRAIN,ALERTS}_{IDENTIFIER,APP_PASSWORD}`

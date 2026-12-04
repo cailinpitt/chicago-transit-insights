@@ -73,6 +73,11 @@ R=/path/to/cta-insights/bin/cron-run.sh
 # At 30s cadence the snapshot timelapse gets ~30 frames per train per 15-min
 # window, vs ~7-8 at the prior 2-min cadence — visibly continuous motion.
 *       *  *  *  *   $R observe-trains   scripts/observeTrains.js
+# observe-cta-rt polls CTA's GTFS-realtime VehiclePositions + TripUpdates every 30s
+# (two ticks per firing) for trip cancellations and vehicle->trip bindings. Doesn't
+# write positions. Separate key (CTA_GTFS_RT_KEY), so it's off the Bus Tracker
+# budget: ~4 calls/min = ~5.8k/day. See docs/CTA_GTFS_RT.md.
+*       *  *  *  *   $R observe-cta-rt   scripts/observeCtaRt.js
 
 # --- Metra ---
 # observe-metra polls the Metra GTFS-realtime positions + tripUpdates feeds every

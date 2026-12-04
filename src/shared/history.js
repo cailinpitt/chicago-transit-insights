@@ -333,6 +333,61 @@ function db() {
       error TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_feed_fetches_ts ON feed_fetches(ts);
+
+    -- CTA GTFS-realtime (src/shared/ctaRtStore.js, docs/CTA_GTFS_RT.md).
+    -- One row per trip CTA flagged CANCELED on a service date. Kept forever
+    -- (the cancellation-rate dataset). Confirmed = seen_count >= 2 AND
+    -- revoked_ts IS NULL; revoked = the trip later showed up running. Dropping
+    -- off the feed is not a revocation (CTA prunes them ~80 min after the trip).
+    CREATE TABLE IF NOT EXISTS cta_trip_cancellations (
+      service_date TEXT NOT NULL,
+      trip_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      route TEXT NOT NULL,
+      direction_id INTEGER,
+      direction TEXT,
+      sched_start_sec INTEGER,
+      sched_end_sec INTEGER,
+      run TEXT,
+      first_seen_ts INTEGER NOT NULL,
+      last_seen_ts INTEGER NOT NULL,
+      seen_count INTEGER NOT NULL DEFAULT 1,
+      revoked_ts INTEGER,
+      PRIMARY KEY (service_date, trip_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_cta_cx_kind_route_date
+      ON cta_trip_cancellations(kind, route, service_date);
+    CREATE INDEX IF NOT EXISTS idx_cta_cx_last_seen ON cta_trip_cancellations(last_seen_ts);
+
+    -- Latest trip each bus (vid) / train (rn) is running, from the GTFS-rt
+    -- vehicle feed: joins Tracker observations to their scheduled trip.
+    CREATE TABLE IF NOT EXISTS cta_vehicle_trips (
+      kind TEXT NOT NULL,
+      vehicle_id TEXT NOT NULL,
+      route TEXT,
+      trip_id TEXT,
+      start_time TEXT,
+      start_date TEXT,
+      direction_id INTEGER,
+      ts INTEGER NOT NULL,
+      PRIMARY KEY (kind, vehicle_id)
+    );
+
+    -- One row per observe-cta-rt tick: feed health and agreement with the
+    -- Tracker snapshot of the same moment (export-metrics). 7-day rolloff.
+    CREATE TABLE IF NOT EXISTS cta_rt_polls (
+      ts INTEGER PRIMARY KEY,
+      feed_ts INTEGER,
+      bus_vehicles INTEGER,
+      train_vehicles INTEGER,
+      trip_updates INTEGER,
+      bus_canceled INTEGER,
+      train_canceled INTEGER,
+      bus_tracker INTEGER,
+      bus_matched INTEGER,
+      train_tracker INTEGER,
+      train_matched INTEGER
+    );
   `);
 
   // Column migrations for DBs that predate the current schema.
@@ -639,6 +694,12 @@ function rolloffOld(now = Date.now()) {
   db()
     .prepare('DELETE FROM feed_fetches WHERE ts < ?')
     .run(now - 7 * DAY_MS);
+  db()
+    .prepare('DELETE FROM cta_rt_polls WHERE ts < ?')
+    .run(now - 7 * DAY_MS);
+  db()
+    .prepare('DELETE FROM cta_vehicle_trips WHERE ts < ?')
+    .run(now - DAY_MS);
 }
 
 // Health history writers (docs/MONITORING.md). Never throw: a monitoring write

@@ -1,0 +1,250 @@
+// Storage + reads for CTA GTFS-realtime (tables in history.js#db()):
+// cta_trip_cancellations, cta_vehicle_trips, cta_rt_polls. docs/CTA_GTFS_RT.md.
+
+const { getDb } = require('./history');
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+// Confirmed = seen in at least this many polls (absorbs tick-to-tick churn).
+const MIN_SEEN = 2;
+
+// YYYYMMDD service date for `ms`. Trips after midnight belong to the previous
+// service day until 3 AM (CTA schedules them as 24:xx-26:xx).
+function chicagoServiceDate(ms) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  })
+    .format(new Date(ms - 3 * HOUR_MS))
+    .replace(/-/g, '');
+}
+
+// Seconds into the service day for `ms`, on the GTFS clock (1 AM = 25:00 =
+// 90000 until the 3 AM rollover), so it compares directly with sched_*_sec.
+function serviceSecondsOfDay(ms) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Chicago',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(ms - 3 * HOUR_MS));
+  const g = (k) => +parts.find((p) => p.type === k).value;
+  return (g('hour') % 24) * 3600 + g('minute') * 60 + g('second') + 3 * 3600;
+}
+
+function gtfsTimeToSec(s) {
+  const m = /^(\d{1,2}):(\d{2}):(\d{2})$/.exec(s || '');
+  return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : null;
+}
+
+const keyOf = (serviceDate, tripId) => `${serviceDate}|${tripId}`;
+
+// Share of the Tracker snapshot the GTFS-rt vehicle feed also reports, per mode.
+// tracker = { bus: Set<vid>, train: Set<'line:rn'> } (either may be null).
+function trackerAgreement(vehicles, tracker) {
+  const rtBus = new Set();
+  const rtTrain = new Set();
+  for (const v of vehicles) {
+    if (v.vehicleId == null) continue;
+    if (v.kind === 'bus') rtBus.add(String(v.vehicleId));
+    else if (v.kind === 'train') rtTrain.add(`${v.route}:${v.vehicleId}`);
+  }
+  const matched = (set, rt) => (set ? [...set].filter((id) => rt.has(id)).length : null);
+  return {
+    busTracker: tracker?.bus ? tracker.bus.size : null,
+    busMatched: matched(tracker?.bus, rtBus),
+    trainTracker: tracker?.train ? tracker.train.size : null,
+    trainMatched: matched(tracker?.train, rtTrain),
+  };
+}
+
+// Vehicle ids in the newest Bus/Train Tracker poll near `now` (observations).
+// Train polls must span more than one line: single-line polls from the video
+// and speedmap jobs aren't full snapshots (see metrics.js#pollFilter).
+function readTrackerSnapshot(now = Date.now(), db = getDb()) {
+  const obs = 'observations INDEXED BY idx_obs_ts';
+  const busTs = db
+    .prepare(`SELECT MAX(ts) AS ts FROM ${obs} WHERE ts >= ? AND kind = 'bus'`)
+    .get(now - 90 * 1000)?.ts;
+  const trainTs = db
+    .prepare(
+      `SELECT ts FROM ${obs} WHERE ts >= ? AND kind = 'train'
+       GROUP BY ts HAVING COUNT(DISTINCT route) > 1 ORDER BY ts DESC LIMIT 1`,
+    )
+    .get(now - 60 * 1000)?.ts;
+  const ids = (sql, ts) => (ts == null ? null : new Set(db.prepare(sql).pluck().all(ts)));
+  return {
+    bus: ids(`SELECT vehicle_id FROM ${obs} WHERE ts = ? AND kind = 'bus'`, busTs),
+    train: ids(
+      `SELECT route || ':' || vehicle_id FROM ${obs}
+       WHERE ts = ? AND kind = 'train' AND COALESCE(approx, 0) = 0`,
+      trainTs,
+    ),
+  };
+}
+
+// Persist one poll of both feeds. `resolveTrip(tripId)` returns sched_trips
+// facts ({ directionId, direction, startSec, endSec }) or null.
+function recordCtaRtPoll(
+  { now = Date.now(), feedTs = null, vehicles = [], tripUpdates = [], tracker = null },
+  { resolveTrip = () => null, db = getDb() } = {},
+) {
+  const canceled = new Map();
+  for (const t of tripUpdates) {
+    if (t.scheduleRelationship !== 'CANCELED' || !t.tripId || !t.route) continue;
+    const serviceDate = t.startDate || chicagoServiceDate(now);
+    canceled.set(keyOf(serviceDate, t.tripId), { ...t, serviceDate });
+  }
+
+  const upsertCx = db.prepare(`
+    INSERT INTO cta_trip_cancellations
+      (service_date, trip_id, kind, route, direction_id, direction, sched_start_sec,
+       sched_end_sec, run, first_seen_ts, last_seen_ts, seen_count)
+    VALUES (@serviceDate, @tripId, @kind, @route, @directionId, @direction, @startSec,
+            @endSec, @run, @now, @now, 1)
+    ON CONFLICT (service_date, trip_id) DO UPDATE SET
+      last_seen_ts = excluded.last_seen_ts,
+      seen_count = seen_count + 1,
+      run = COALESCE(cta_trip_cancellations.run, excluded.run),
+      direction_id = COALESCE(cta_trip_cancellations.direction_id, excluded.direction_id),
+      direction = COALESCE(cta_trip_cancellations.direction, excluded.direction),
+      sched_start_sec = COALESCE(cta_trip_cancellations.sched_start_sec, excluded.sched_start_sec),
+      sched_end_sec = COALESCE(cta_trip_cancellations.sched_end_sec, excluded.sched_end_sec)
+  `);
+  const upsertVehicle = db.prepare(`
+    INSERT OR REPLACE INTO cta_vehicle_trips
+      (kind, vehicle_id, route, trip_id, start_time, start_date, direction_id, ts)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const revoke = db.prepare(
+    'UPDATE cta_trip_cancellations SET revoked_ts = ? WHERE service_date = ? AND trip_id = ? AND revoked_ts IS NULL',
+  );
+  const insertPoll = db.prepare(`
+    INSERT OR REPLACE INTO cta_rt_polls
+      (ts, feed_ts, bus_vehicles, train_vehicles, trip_updates, bus_canceled, train_canceled,
+       bus_tracker, bus_matched, train_tracker, train_matched)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  let revoked = 0;
+  db.transaction(() => {
+    for (const t of canceled.values()) {
+      const sched = resolveTrip(t.tripId);
+      upsertCx.run({
+        serviceDate: t.serviceDate,
+        tripId: t.tripId,
+        kind: t.kind,
+        route: t.route,
+        directionId: t.directionId ?? sched?.directionId ?? null,
+        direction: sched?.direction ?? null,
+        startSec: sched?.startSec ?? gtfsTimeToSec(t.startTime),
+        endSec: sched?.endSec ?? null,
+        run: t.vehicleId ?? null,
+        now,
+      });
+    }
+
+    // Revoked = a vehicle actually reports running the trip. Predictions alone
+    // don't count: upcoming trips on a bus's block carry them before it starts.
+    const open = new Set(
+      db
+        .prepare(
+          `SELECT service_date || '|' || trip_id FROM cta_trip_cancellations
+           WHERE revoked_ts IS NULL AND last_seen_ts >= ?`,
+        )
+        .pluck()
+        .all(now - DAY_MS),
+    );
+    for (const v of vehicles) {
+      if (v.vehicleId != null)
+        upsertVehicle.run(
+          v.kind,
+          String(v.vehicleId),
+          v.route,
+          v.tripId,
+          v.startTime,
+          v.startDate,
+          v.directionId,
+          now,
+        );
+      if (!v.tripId || v.scheduleRelationship === 'CANCELED') continue;
+      const serviceDate = v.startDate || chicagoServiceDate(now);
+      const key = keyOf(serviceDate, v.tripId);
+      if (open.has(key) && !canceled.has(key)) {
+        revoked += revoke.run(now, serviceDate, v.tripId).changes;
+        open.delete(key);
+      }
+    }
+
+    const agreement = trackerAgreement(vehicles, tracker);
+    const count = (list, kind) => list.filter((x) => x.kind === kind).length;
+    const cx = [...canceled.values()];
+    insertPoll.run(
+      now,
+      feedTs,
+      count(vehicles, 'bus'),
+      count(vehicles, 'train'),
+      tripUpdates.length,
+      count(cx, 'bus'),
+      count(cx, 'train'),
+      agreement.busTracker,
+      agreement.busMatched,
+      agreement.trainTracker,
+      agreement.trainMatched,
+    );
+  })();
+
+  return { canceled: canceled.size, revoked };
+}
+
+// Confirmed cancellations for one route on one service date.
+function getCancellations(
+  { kind, route, serviceDate, confirmedOnly = true },
+  { db = getDb() } = {},
+) {
+  const rows = db
+    .prepare(
+      `SELECT trip_id AS tripId, kind, route, direction_id AS directionId, direction,
+              sched_start_sec AS startSec, sched_end_sec AS endSec, run,
+              first_seen_ts AS firstSeenTs, last_seen_ts AS lastSeenTs,
+              seen_count AS seenCount, revoked_ts AS revokedTs
+       FROM cta_trip_cancellations WHERE kind = ? AND route = ? AND service_date = ?`,
+    )
+    .all(kind, String(route), serviceDate);
+  return confirmedOnly ? rows.filter(isConfirmed) : rows;
+}
+
+const isConfirmed = (c) => c.seenCount >= MIN_SEEN && c.revokedTs == null;
+
+// Cancelled trips expressed as vehicles-in-service over [fromSec, toSec)
+// (seconds of the service day): each trip's overlap with the window ÷ window
+// length. The same area-under-the-curve unit as the ghost detectors'
+// expectedActive, so the two compare directly. Trips without a scheduled
+// window are skipped.
+function cancelledActiveEquivalent(cancellations, fromSec, toSec) {
+  const span = toSec - fromSec;
+  if (!(span > 0)) return 0;
+  let sum = 0;
+  for (const c of cancellations) {
+    if (c.startSec == null || c.endSec == null) continue;
+    const overlap = Math.min(c.endSec, toSec) - Math.max(c.startSec, fromSec);
+    if (overlap > 0) sum += overlap / span;
+  }
+  return sum;
+}
+
+module.exports = {
+  MIN_SEEN,
+  chicagoServiceDate,
+  serviceSecondsOfDay,
+  gtfsTimeToSec,
+  trackerAgreement,
+  readTrackerSnapshot,
+  recordCtaRtPoll,
+  getCancellations,
+  isConfirmed,
+  cancelledActiveEquivalent,
+};

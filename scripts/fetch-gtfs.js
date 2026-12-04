@@ -240,7 +240,7 @@ const MIN_HEADWAY_MIN = { bus: 2, rail: 1.5 };
 // trip's first-stop departure — the value a live bus reports as `stst`, so the
 // runtime joins a vehicle straight to its scheduled curve. Rebuilt from scratch
 // each run so it tracks today's active service like index.json.
-function writeScheduleDb({ busTripStops, tripMeta, firstDeparture, byStopId }) {
+function writeScheduleDb({ busTripStops, tripMeta, firstDeparture, lastArrival, byStopId }) {
   console.log('Building schedule.sqlite (per-trip scheduled stop curves)...');
   Fs.ensureDirSync(Path.dirname(SCHED_DB_PATH));
   Fs.removeSync(SCHED_DB_PATH);
@@ -256,6 +256,19 @@ function writeScheduleDb({ busTripStops, tripMeta, firstDeparture, byStopId }) {
       lat REAL NOT NULL,
       lon REAL NOT NULL,
       sched_sec INTEGER NOT NULL
+    );
+    -- Every in-scope bus + rail trip: resolves a GTFS-realtime trip_id
+    -- (cancellations, src/shared/ctaRtStore.js) to its route, direction and
+    -- scheduled window.
+    CREATE TABLE sched_trips (
+      trip_id TEXT PRIMARY KEY,
+      route TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      direction_id INTEGER,
+      direction TEXT,
+      service_id TEXT,
+      start_sec INTEGER,
+      end_sec INTEGER
     );
   `);
   const insert = db.prepare(
@@ -286,11 +299,29 @@ function writeScheduleDb({ busTripStops, tripMeta, firstDeparture, byStopId }) {
     }
   });
   tx();
+  const insertTrip = db.prepare(
+    'INSERT INTO sched_trips (trip_id, route, mode, direction_id, direction, service_id, start_sec, end_sec) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  db.transaction(() => {
+    for (const [tripId, meta] of tripMeta) {
+      const dir = parseInt(meta.dir, 10);
+      insertTrip.run(
+        tripId,
+        meta.route,
+        meta.mode,
+        Number.isInteger(dir) ? dir : null,
+        meta.direction,
+        meta.serviceId,
+        firstDeparture.get(tripId) ?? null,
+        lastArrival.get(tripId) ?? null,
+      );
+    }
+  })();
   db.exec('CREATE INDEX idx_sched_route_start ON sched_stops(route, start_sec)');
   db.close();
   const bytes = Fs.statSync(SCHED_DB_PATH).size;
   console.log(
-    `  wrote ${rows} stop rows across ${trips} bus trips (${(bytes / 1024 / 1024).toFixed(1)} MB)`,
+    `  wrote ${rows} stop rows across ${trips} bus trips, ${tripMeta.size} sched_trips (${(bytes / 1024 / 1024).toFixed(1)} MB)`,
   );
 }
 
@@ -349,6 +380,7 @@ async function main() {
       dayTypes, // Set — a boundary-spanning service (Tue–Sat owl) feeds 2 buckets
       serviceId: t.service_id,
       headsign: t.trip_headsign || t.direction || '',
+      direction: t.direction || null,
       mode,
     });
   }
@@ -443,7 +475,7 @@ async function main() {
   if (dupSamples)
     console.log(`  collapsed ${dupSamples} duplicate trip-samples across service families`);
 
-  writeScheduleDb({ busTripStops, tripMeta, firstDeparture, byStopId });
+  writeScheduleDb({ busTripStops, tripMeta, firstDeparture, lastArrival, byStopId });
 
   // Concurrent service_ids (daytime + Owl) overlap one dayType — resolve
   // dominance per hour so each picks the right one.

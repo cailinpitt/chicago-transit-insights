@@ -22,9 +22,13 @@ the generator, not the Grafana UI; publishing overwrites the dashboard.
   - `feed_fetches`: one row per upstream HTTP attempt, from `trackFetch`
     (`src/shared/feedFetches.js`) in the bus, train and Metra API clients. Feeds
     are `bus:<endpoint>` (`bus:getvehicles`, `bus:getpredictions`, …),
-    `train:positions` and `metra:<feed>`. Retries count separately, and Bus
+    `train:positions`, `metra:<feed>` and `cta-rt:vehicles` / `cta-rt:trips`
+    (CTA GTFS-realtime). Retries count separately, and Bus
     Tracker errors returned inside an HTTP 200 (e.g. a spent daily limit) count
     as errors.
+
+  CTA GTFS-realtime adds `cta_rt_polls` (one row per `observe-cta-rt` tick,
+  7-day rolloff) and `cta_trip_cancellations` (docs/CTA_GTFS_RT.md).
 
   Also: the job-status files `bin/cron-run.sh` writes to `state/job-status/`,
   each job's schedule from `cron/crontab.txt` (`src/shared/cronSchedule.js`,
@@ -59,6 +63,13 @@ All names carry the `cta_` prefix.
 | `feed_polls_10m` | `feed` | Distinct polls in 10 min (≈20 for the 30s observers) |
 | `routes_seen_15m` | `feed` | Distinct routes / lines with a vehicle in 15 min |
 | `vehicles_by_route` | `feed`, `route`, `name` | Vehicles per route / line in each mode's newest poll (`bus`, `train`, `metra`). Routes seen in the last hour but absent now report 0. `name` is the display label (`22 Clark`, `Red`, `UP-N`). Feeds the per-mode dashboards from `scripts/grafana/build-mode-dashboards.py` in atlanta-transit-insights |
+| `feed_last_observation_age_seconds`, `feed_polls_10m`, `feed_vehicles_last_poll` (CTA GTFS-rt) | `feed` | Same meaning, from `cta_rt_polls`: `feed="cta-rt"` for age and polls (≈20 in 10 min), `cta-rt-bus` / `cta-rt-train` for vehicles in the latest poll |
+| `rt_tracker_match_ratio` | `feed`, `of` | Latest GTFS-rt poll vs the newest Bus/Train Tracker snapshot. `of="tracker"`: share of Tracker vehicles the feed also reports; `of="rt"`: the reverse. Healthy ≥ ~0.95 |
+| `cancellations_today` | `kind`, `route`, `name` | Confirmed CTA trip cancellations (seen in 2+ polls, not revoked) for today's service date, per route / line |
+| `cancellations_today_total`, `cancellations_active_now` | `kind` | Confirmed today, total and with the scheduled trip window covering now |
+| `cancellations_revoked_today`, `cancellations_withdrawn_today` | `kind` | Cancellations later seen running / gone from the feed before their scheduled start. Both should stay near 0; if not, the flag isn't reliable enough to post on |
+| `cancellation_lead_minutes` | `kind`, `stat` | Scheduled start − first seen, `p50` / `p90`, today. How far ahead CTA announces them |
+| `cancellations_churn_10m` | `kind` | Max − min cancelled count across polls in 10 min. Large swings = the flag flaps |
 | `feed_oldest_row_age_seconds` | `feed` | Oldest stored row: `observations` ≈ 14–15 days, `metra-tripupdates` ≈ 7. Growth means retention stalled |
 | `feed_fetches_10m`, `feed_fetches_24h` | `feed`, `result` | Upstream HTTP attempts, `ok` / `error`. `sum(cta_feed_fetches_24h{feed=~"bus:.*"})` is this repo's Bus Tracker usage against the 100k/day key limit (other apps sharing the key aren't counted) |
 | `feed_last_ok_fetch_age_seconds` | `feed` | Seconds since that feed last answered successfully |
@@ -99,7 +110,9 @@ table (`website_data_age_seconds` covers the former).
 
 ## What "wrong" looks like
 
-- bus / train / Metra feed age > 5 min during service hours
+- bus / train / Metra / cta-rt feed age > 5 min during service hours
+- `rt_tracker_match_ratio` below ~0.9, or cancellations revoked / withdrawn
+  climbing above a handful a day
 - feed fetch errors outside known flaky windows (Metra's API returns 500s a few
   times a day)
 - Bus Tracker calls approaching 100k in 24h
