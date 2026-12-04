@@ -204,6 +204,23 @@ function ctaRtMetrics(db, now) {
       out.push(point('ghost_cancellation_backed_drops_24h', r.candidates, { kind: r.kind }));
     }
   }
+  // Service-cut heads-up episodes (record-only until validated).
+  if (tableExists(db, 'service_cuts')) {
+    for (const r of db
+      .prepare('SELECT kind, COUNT(*) AS n FROM service_cuts WHERE closed_ts IS NULL GROUP BY kind')
+      .all())
+      out.push(point('service_cuts_open', r.n, { kind: r.kind }));
+    for (const r of db
+      .prepare(
+        `SELECT kind, line, COUNT(*) AS n, SUM(posted) AS posted FROM service_cuts
+         WHERE opened_ts >= ? GROUP BY kind, line`,
+      )
+      .all(now - DAY_MS)) {
+      const labels = { kind: r.kind, line: r.line, name: routeName(r.kind, r.line) };
+      out.push(point('service_cuts_opened_24h', r.n, labels));
+      out.push(point('service_cuts_posted_24h', r.posted, labels));
+    }
+  }
   if (tableExists(db, 'cta_trip_cancellations')) {
     const { chicagoServiceDate, serviceSecondsOfDay, MIN_SEEN } = require('./ctaRtStore');
     const nowSec = serviceSecondsOfDay(now);

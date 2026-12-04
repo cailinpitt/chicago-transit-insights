@@ -39,7 +39,14 @@ const { compassToTrDr, normalizePulseDirection } = require('../../src/shared/tra
 // (off-corridor stray, parallel-branch overlap) when reconciling observations
 // to a stored segment.
 const CLEAR_MAX_PERP_FT = 1500;
-const { LINE_COLORS, ALL_LINES, lineLabel } = require('../../src/train/api');
+const {
+  LINE_COLORS,
+  ALL_LINES,
+  LINE_NAMES,
+  LINE_EMOJI,
+  lineLabel,
+  shortStationName,
+} = require('../../src/train/api');
 const { latestTrains } = require('../../src/shared/liveSnapshots');
 const {
   loginAlerts,
@@ -63,7 +70,17 @@ const {
   expectedTrainActiveTripsAnyDir,
   expectedTrainDispatchesInWindow,
   trainOverlayInfo,
+  isTrainLoopLine,
+  scheduledTrainDepartures,
+  trainDirectionTerminals,
 } = require('../../src/shared/gtfs');
+const {
+  LOOKAHEAD_SEC: SERVICE_CUT_LOOKAHEAD_SEC,
+  detectServiceCuts,
+  nearestStationName,
+  buildServiceCutText,
+} = require('../../src/train/serviceCuts');
+const ctaRtStore = require('../../src/shared/ctaRtStore');
 const { getRecentTrainPositions, getLineCorridorBbox } = require('../../src/shared/observations');
 const { acquireCooldown } = require('../../src/shared/state');
 const {
@@ -613,7 +630,66 @@ function planSegmentDedup(candidates, postedDirs) {
   return { seenDirs, plan };
 }
 
+// Service-cut heads-up (src/train/serviceCuts.js): record-only. Reads CTA's
+// realtime cancellations and today's schedule, not Train Tracker positions, so
+// it runs after pulse regardless of pulse's own early exits.
+function runServiceCuts(now) {
+  if (!ctaRtStore.isCtaRtFeedHealthy(now, 10 * 60 * 1000)) {
+    console.log('service-cuts: CTA GTFS-rt feed not polled continuously, skipping');
+    return;
+  }
+  const serviceDate = ctaRtStore.chicagoServiceDate(now);
+  const fromSec = ctaRtStore.serviceSecondsOfDay(now);
+  const toSec = fromSec + SERVICE_CUT_LOOKAHEAD_SEC;
+  const cancelledByLine = ctaRtStore.getCancellationsByRoute({ kind: 'train', serviceDate });
+  const cuts = [];
+  for (const line of ALL_LINES) {
+    const departures = scheduledTrainDepartures(line, serviceDate, fromSec, toSec);
+    if (departures == null) {
+      console.log('service-cuts: schedule DB has no sched_service_dates, run fetch-gtfs');
+      return;
+    }
+    const cancelledTripIds = new Set((cancelledByLine.get(line) || []).map((c) => c.tripId));
+    for (const cut of detectServiceCuts({ departures, cancelledTripIds })) {
+      const terminals = isTrainLoopLine(line)
+        ? []
+        : trainDirectionTerminals(line, cut.directionId).map((pt) =>
+            shortStationName(nearestStationName(trainStations, line, pt)),
+          );
+      const towards = [...new Set(terminals.filter(Boolean))].sort().join(' & ') || null;
+      cuts.push({
+        ...cut,
+        line,
+        towards,
+        text: buildServiceCutText({
+          lineName: LINE_NAMES[line],
+          emoji: LINE_EMOJI[line],
+          towards,
+          cut,
+          fromSec,
+          toSec,
+        }),
+      });
+    }
+  }
+  const opened = ctaRtStore.recordServiceCuts({ kind: 'train', serviceDate, cuts, now });
+  for (const c of cuts) console.log(`service-cuts: [record-only] ${c.text}`);
+  console.log(`service-cuts: ${cuts.length} active, ${opened.length} newly opened`);
+}
+
 async function main() {
+  try {
+    await runPulse();
+  } finally {
+    try {
+      runServiceCuts(Date.now());
+    } catch (e) {
+      console.error(`service-cuts failed: ${e.stack || e.message}`);
+    }
+  }
+}
+
+async function runPulse() {
   setup();
   const now = Date.now();
 
@@ -1156,6 +1232,7 @@ function safeHeadway(line) {
 }
 
 module.exports = {
+  runServiceCuts,
   chicagoHourNow,
   chicagoWeekdayNow,
   stableSegmentTag,

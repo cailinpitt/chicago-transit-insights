@@ -221,6 +221,32 @@ function resolveServiceDayTypes({ calendars, calendarDates, todayStr }) {
   return { serviceDayType, addForToday, removeForToday };
 }
 
+// (service_id, date) for every date in [fromYmd, fromYmd + days) the service
+// runs: calendar.txt day-of-week + date range, then calendar_dates.txt
+// add (1) / remove (2) overrides. Lets realtime consumers count the trips that
+// actually run on a given service date (sched_service_dates).
+function activeServiceDates({ calendars, calendarDates, fromYmd, days }) {
+  const out = [];
+  for (let i = 0; i < days; i++) {
+    const date = ymdShift(fromYmd, i);
+    const dowCol = DOW_COL[ymdDow(date)];
+    const add = new Set();
+    const remove = new Set();
+    for (const r of calendarDates) {
+      if (r.date !== date) continue;
+      if (r.exception_type === '1') add.add(r.service_id);
+      else if (r.exception_type === '2') remove.add(r.service_id);
+    }
+    const active = new Set(add);
+    for (const c of calendars) {
+      if (date < c.start_date || date > c.end_date || remove.has(c.service_id)) continue;
+      if (c[dowCol] === '1') active.add(c.service_id);
+    }
+    for (const sid of active) out.push([sid, date]);
+  }
+  return out;
+}
+
 // Patterns below this many trips are garage pull-outs, deadheads, or one-off
 // specials — not rider-facing service. Emitting them lets matchPattern snap a
 // live vehicle onto a "pattern" whose per-hour headway is really just two
@@ -240,7 +266,14 @@ const MIN_HEADWAY_MIN = { bus: 2, rail: 1.5 };
 // trip's first-stop departure — the value a live bus reports as `stst`, so the
 // runtime joins a vehicle straight to its scheduled curve. Rebuilt from scratch
 // each run so it tracks today's active service like index.json.
-function writeScheduleDb({ busTripStops, tripMeta, firstDeparture, lastArrival, byStopId }) {
+function writeScheduleDb({
+  busTripStops,
+  tripMeta,
+  firstDeparture,
+  lastArrival,
+  byStopId,
+  serviceDates = [],
+}) {
   console.log('Building schedule.sqlite (per-trip scheduled stop curves)...');
   Fs.ensureDirSync(Path.dirname(SCHED_DB_PATH));
   Fs.removeSync(SCHED_DB_PATH);
@@ -269,6 +302,11 @@ function writeScheduleDb({ busTripStops, tripMeta, firstDeparture, lastArrival, 
       service_id TEXT,
       start_sec INTEGER,
       end_sec INTEGER
+    );
+    CREATE TABLE sched_service_dates (
+      service_id TEXT NOT NULL,
+      date TEXT NOT NULL,
+      PRIMARY KEY (date, service_id)
     );
   `);
   const insert = db.prepare(
@@ -317,7 +355,12 @@ function writeScheduleDb({ busTripStops, tripMeta, firstDeparture, lastArrival, 
       );
     }
   })();
+  const insertDate = db.prepare('INSERT INTO sched_service_dates (service_id, date) VALUES (?, ?)');
+  db.transaction(() => {
+    for (const [sid, date] of serviceDates) insertDate.run(sid, date);
+  })();
   db.exec('CREATE INDEX idx_sched_route_start ON sched_stops(route, start_sec)');
+  db.exec('CREATE INDEX idx_sched_trips_route_start ON sched_trips(route, start_sec)');
   db.close();
   const bytes = Fs.statSync(SCHED_DB_PATH).size;
   console.log(
@@ -475,7 +518,20 @@ async function main() {
   if (dupSamples)
     console.log(`  collapsed ${dupSamples} duplicate trip-samples across service families`);
 
-  writeScheduleDb({ busTripStops, tripMeta, firstDeparture, lastArrival, byStopId });
+  writeScheduleDb({
+    busTripStops,
+    tripMeta,
+    firstDeparture,
+    lastArrival,
+    byStopId,
+    // Yesterday (owl trips still running after midnight) through a week out.
+    serviceDates: activeServiceDates({
+      calendars,
+      calendarDates,
+      fromYmd: ymdShift(todayStr, -1),
+      days: 9,
+    }),
+  });
 
   // Concurrent service_ids (daytime + Owl) overlap one dayType — resolve
   // dominance per hour so each picks the right one.
@@ -713,6 +769,7 @@ async function main() {
 }
 
 module.exports = {
+  activeServiceDates,
   resolveServiceDayTypes,
   referenceDates,
   occupancyWeightedHeadwayMin,

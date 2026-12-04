@@ -76,6 +76,8 @@ All names carry the `cta_` prefix.
 | `ghost_evaluations_24h` | `kind`, `outcome` | Hourly ghost checks by outcome (`fired`, `shadow`, or the dropping gate), from `ghost_evaluations` (60-day rolloff) |
 | `ghost_fired_with_cancellations_24h`, `ghost_fired_unannounced_24h` | `kind` | Posted ghosts where CTA did / didn't cancel trips in that route, direction and hour |
 | `ghost_cancellation_backed_drops_24h` | `kind` | Ghost checks dropped by the number-missing or steadiness gate while CTA cancellations explained ≥ 1.5 vehicles: the candidates for relaxing those gates (docs/GHOSTING.md) |
+| `service_cuts_open` | `kind` | Service-cut episodes open now: CTA has cancelled ≥ 3 and ≥ 30% of a line/direction's next hour of departures (record-only) |
+| `service_cuts_opened_24h`, `service_cuts_posted_24h` | `kind`, `line`, `name` | Episodes opened per line in 24h, and how many posted (0 while record-only) |
 | `feed_oldest_row_age_seconds` | `feed` | Oldest stored row: `observations` ≈ 14–15 days, `metra-tripupdates` ≈ 7. Growth means retention stalled |
 | `feed_fetches_10m`, `feed_fetches_24h` | `feed`, `result` | Upstream HTTP attempts, `ok` / `error`. `sum(cta_feed_fetches_24h{feed=~"bus:.*"})` is this repo's Bus Tracker usage against the 100k/day key limit (other apps sharing the key aren't counted) |
 | `feed_last_ok_fetch_age_seconds` | `feed` | Seconds since that feed last answered successfully |

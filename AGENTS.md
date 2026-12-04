@@ -146,6 +146,11 @@ Brief list; deeper rationale in the linked deep-dives.
   predictions for upcoming block trips would otherwise un-cancel real
   cancellations. Rail-only `direction_id`: protobufjs defaults absent fields to
   0, so check `Object.hasOwn` (see `src/shared/ctaRt.js`).
+- **Service cuts are record-only.** `runServiceCuts` (bin/train/pulse.js) writes
+  `service_cuts` rows with the text it *would* post; nothing posts until
+  `scripts/review-service-cuts.js` shows the episodes hold up (plan-12-4-26.md
+  Step 3). Its own table, not `disruption_events`: the website export reads
+  some `disruption_events` sources without a `posted = 1` gate.
 - **Grafana tracks every data source and detector.** New feeds, tables, and
   detectors get exporter metrics (`src/shared/metrics.js`) AND panels in the
   dashboard generator (`scripts/grafana/` in atlanta-transit-insights) in the
@@ -191,6 +196,7 @@ Four cases (pulse-first/CTA-first/pulse-only/CTA-only) detailed in
 | GTFS index lookups / build | `src/shared/gtfs.js`, `scripts/fetch-gtfs.js` |
 | Bus / Train API | `src/bus/api.js`, `src/train/api.js` |
 | Metra API / feed decode | `src/metra/api.js` (GTFS-rt protobuf), `scripts/observeMetra.js` |
+| Service-cut heads-up (record-only) | `src/train/serviceCuts.js`, `runServiceCuts` in `bin/train/pulse.js`, `scripts/review-service-cuts.js`, `sched_service_dates` in `scripts/fetch-gtfs.js` |
 | CTA GTFS-rt (cancellations, trip binding) | `src/shared/{gtfsRt,ctaRt,ctaRtStore}.js`, `scripts/observeCtaRt.js`, `sched_trips` in `scripts/fetch-gtfs.js` |
 | Metra schedule index + line/station geometry | `scripts/fetch-metra-gtfs.js`, `src/metra/data/*` |
 | Metra line metadata | `src/metra/lines.js` |

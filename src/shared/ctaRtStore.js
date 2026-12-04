@@ -238,6 +238,70 @@ function getCancellationsByRoute({ kind, serviceDate }, { db = getDb() } = {}) {
   return byRoute;
 }
 
+// An episode closes once it has gone this long without matching.
+const SERVICE_CUT_CLOSE_MS = 6 * 60 * 1000;
+
+// Fold one detector run into service_cuts. `cuts`: [{ line, directionId,
+// towards, cancelled, scheduled, share, cancelledTripIds, text }]. Extends the
+// open episode for the same line/direction (keeping the peak share's text and
+// the union of cancelled trips), opens a new one otherwise, and closes open
+// episodes that haven't matched for SERVICE_CUT_CLOSE_MS. Returns the ids of
+// episodes opened this run.
+function recordServiceCuts({ kind, serviceDate, cuts, now = Date.now() }, { db = getDb() } = {}) {
+  const findOpen = db.prepare(
+    `SELECT * FROM service_cuts WHERE kind = ? AND line = ? AND direction_id IS ?
+     AND closed_ts IS NULL ORDER BY id DESC LIMIT 1`,
+  );
+  const insert = db.prepare(`
+    INSERT INTO service_cuts (kind, line, direction_id, towards, service_date, opened_ts, last_ts,
+      peak_cancelled, peak_scheduled, peak_share, cancelled_trip_ids, text)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const extend = db.prepare(`
+    UPDATE service_cuts SET last_ts = ?, cancelled_trip_ids = ?, peak_cancelled = ?,
+      peak_scheduled = ?, peak_share = ?, text = ? WHERE id = ?
+  `);
+  const opened = [];
+  db.transaction(() => {
+    for (const c of cuts) {
+      const open = findOpen.get(kind, c.line, c.directionId ?? null);
+      if (!open) {
+        const r = insert.run(
+          kind,
+          c.line,
+          c.directionId ?? null,
+          c.towards ?? null,
+          serviceDate,
+          now,
+          now,
+          c.cancelled,
+          c.scheduled,
+          c.share,
+          JSON.stringify(c.cancelledTripIds),
+          c.text,
+        );
+        opened.push(Number(r.lastInsertRowid));
+        continue;
+      }
+      const trips = [...new Set([...JSON.parse(open.cancelled_trip_ids), ...c.cancelledTripIds])];
+      const peak = c.share > open.peak_share;
+      extend.run(
+        now,
+        JSON.stringify(trips),
+        peak ? c.cancelled : open.peak_cancelled,
+        peak ? c.scheduled : open.peak_scheduled,
+        peak ? c.share : open.peak_share,
+        peak ? c.text : open.text,
+        open.id,
+      );
+    }
+    db.prepare(
+      'UPDATE service_cuts SET closed_ts = last_ts WHERE kind = ? AND closed_ts IS NULL AND last_ts < ?',
+    ).run(kind, now - SERVICE_CUT_CLOSE_MS);
+  })();
+  return opened;
+}
+
 // observe-cta-rt delivered polls continuously over the window. Without that,
 // "no cancellations" can't be told apart from "not watching".
 function isCtaRtFeedHealthy(now, windowMs, { db = getDb() } = {}) {
@@ -278,5 +342,7 @@ module.exports = {
   isConfirmed,
   getCancellationsByRoute,
   isCtaRtFeedHealthy,
+  recordServiceCuts,
+  SERVICE_CUT_CLOSE_MS,
   cancelledActiveEquivalent,
 };

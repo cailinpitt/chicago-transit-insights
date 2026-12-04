@@ -127,6 +127,33 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
 - **Ghost posts** (bus + train): "· CTA cancelled N trips" / "· no
   cancellations from CTA" on each line, plus the `ghost_evaluations` log.
   Display and evidence only; firing is unchanged.
+- **Service-cut heads-up** (trains, **record-only**). After each train-pulse
+  run, `runServiceCuts` in `bin/train/pulse.js` checks every line and direction
+  for CTA having cancelled **≥ 3 and ≥ 30%** of the departures scheduled in the
+  next 60 min (`src/train/serviceCuts.js`).
+  - **Counting:** only cancellations of trips in that window count, so the share
+    is always "N of the M scheduled".
+  - **Scheduled trips:** `scheduledTrainDepartures` joins `sched_trips` to
+    `sched_service_dates`, the services that run on that date per
+    calendar/calendar_dates, written nightly by `fetch-gtfs`.
+  - **Episodes:** one row per episode in `service_cuts`, refreshed every
+    2 min while it lasts and closed after 6 quiet minutes. Each row keeps the
+    peak "N of M", the union of cancelled trip ids, and the post it **would**
+    make.
+  - **Labels:** bi-directional lines name every terminal with ≥ 40% of the
+    busiest pattern's trips ("Ashland/63rd & Cottage Grove" for Green
+    southbound; Blue's UIC-Halsted short-turns don't count). Loop lines say
+    "trips": both legs of a round trip share one GTFS direction, so the counts
+    are legs.
+  - **Text:** counts only, no "gaps up to N min", because a gap figure would mix
+    both loop ends and both Green branches.
+  - **Skips:** the whole check is skipped unless `observe-cta-rt` polled
+    continuously for the last 10 min.
+  - **Before it can post:** `npm run review-service-cuts -- --days=7` lists each
+    episode with how many of its cancelled trips were later seen running, and
+    whether pulse/gap/ghost/near-miss events on that line corroborate it.
+    Posting (to `@ctaalertinsights`, threaded into an open pulse/roundup on the
+    line) waits on that review.
 
 ## Monitoring
 

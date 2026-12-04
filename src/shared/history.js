@@ -394,6 +394,32 @@ function db() {
     );
     CREATE INDEX IF NOT EXISTS idx_ghost_evaluations_ts ON ghost_evaluations(ts);
 
+    -- Service-cut episodes (src/train/serviceCuts.js): CTA has cancelled a
+    -- large share of a line/direction's next hour of departures. One row per
+    -- episode, refreshed each pulse tick while it lasts; closed_ts once it has
+    -- been clear for a few minutes. text = the post it would make (record-only
+    -- until validated, plan-12-4-26.md Step 3). Kept forever.
+    CREATE TABLE IF NOT EXISTS service_cuts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL,
+      line TEXT NOT NULL,
+      direction_id INTEGER,
+      towards TEXT,
+      service_date TEXT NOT NULL,
+      opened_ts INTEGER NOT NULL,
+      last_ts INTEGER NOT NULL,
+      closed_ts INTEGER,
+      peak_cancelled INTEGER NOT NULL,
+      peak_scheduled INTEGER NOT NULL,
+      peak_share REAL NOT NULL,
+      cancelled_trip_ids TEXT NOT NULL,
+      text TEXT NOT NULL,
+      posted INTEGER NOT NULL DEFAULT 0,
+      post_uri TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_service_cuts_open ON service_cuts(kind, line, closed_ts);
+    CREATE INDEX IF NOT EXISTS idx_service_cuts_opened ON service_cuts(opened_ts);
+
     -- One row per observe-cta-rt tick: feed health and agreement with the
     -- Tracker snapshot of the same moment (export-metrics). 7-day rolloff.
     CREATE TABLE IF NOT EXISTS cta_rt_polls (

@@ -610,6 +610,45 @@ function schedTrip(tripId) {
   return _schedTripStmt?.get(String(tripId)) ?? null;
 }
 
+// Trips of a rail line that run on `serviceDate` (YYYYMMDD) and leave their
+// origin in [fromSec, toSec) on the service-day clock: [{ tripId, directionId,
+// startSec }], sorted. Null when the schedule DB predates sched_service_dates.
+let _departuresStmt;
+function scheduledTrainDepartures(line, serviceDate, fromSec, toSec) {
+  const db = schedDb();
+  const gtfsId = TRAIN_LINE_TO_GTFS[line];
+  if (!db || !gtfsId) return null;
+  if (_departuresStmt === undefined) {
+    try {
+      _departuresStmt = db.prepare(
+        `SELECT t.trip_id AS tripId, t.direction_id AS directionId, t.start_sec AS startSec
+         FROM sched_trips t
+         JOIN sched_service_dates d ON d.service_id = t.service_id AND d.date = ?
+         WHERE t.route = ? AND t.start_sec >= ? AND t.start_sec < ?
+         ORDER BY t.start_sec`,
+      );
+    } catch {
+      _departuresStmt = null;
+    }
+  }
+  return _departuresStmt ? _departuresStmt.all(serviceDate, gtfsId, fromSec, toSec) : null;
+}
+
+// [{ lat, lon }] of the terminals a rail direction runs toward: every pattern
+// with at least `minShare` of the busiest pattern's trips, so both Green Line
+// southbound branches are named but Blue's UIC-Halsted short-turns aren't.
+function trainDirectionTerminals(line, directionId, { minShare = 0.4 } = {}) {
+  const info = loadIndex().lines?.[TRAIN_LINE_TO_GTFS[line]]?.[String(directionId)];
+  if (!info) return [];
+  const patterns = (info.patterns || []).filter((p) => p.terminalLat != null);
+  if (patterns.length === 0)
+    return info.terminalLat != null ? [{ lat: info.terminalLat, lon: info.terminalLon }] : [];
+  const top = Math.max(...patterns.map((p) => p.tripCount || 0));
+  return patterns
+    .filter((p) => (p.tripCount || 0) >= minShare * top)
+    .map((p) => ({ lat: p.terminalLat, lon: p.terminalLon }));
+}
+
 // Seconds since midnight in Chicago wall-clock for `now`. Matches the base of
 // GTFS scheduled times (and stst) for daytime trips; the plausibility cap above
 // absorbs the after-midnight service-day wrap that this doesn't model.
@@ -720,6 +759,8 @@ module.exports = {
   scheduleDeviationMin,
   schedTrip,
   trainDirectionId,
+  scheduledTrainDepartures,
+  trainDirectionTerminals,
   scheduledTraverseMin,
   deviationFromStops,
   chicagoSecondsOfDay,
