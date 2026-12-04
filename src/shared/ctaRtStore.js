@@ -239,6 +239,26 @@ function getCancellationsByRoute({ kind, serviceDate }, { db = getDb() } = {}) {
   return byRoute;
 }
 
+// The trip a bus (vid) / train (rn) on `route` is running per the GTFS-rt
+// vehicle feed, if seen within `maxAgeMs`: { tripId, startTime, startDate,
+// directionId, ts } or null.
+function getVehicleTrip(
+  { kind, vehicleId, route, now = Date.now(), maxAgeMs = 3 * 60 * 1000 },
+  { db = getDb() } = {},
+) {
+  if (vehicleId == null) return null;
+  return (
+    db
+      .prepare(
+        `SELECT trip_id AS tripId, start_time AS startTime, start_date AS startDate,
+                direction_id AS directionId, ts
+         FROM cta_vehicle_trips
+         WHERE kind = ? AND vehicle_id = ? AND route = ? AND ts >= ? AND trip_id IS NOT NULL`,
+      )
+      .get(kind, String(vehicleId), String(route), now - maxAgeMs) ?? null
+  );
+}
+
 // --- Daily cancellation-rate inputs (bin/export-cancellations.js) ---
 
 // A day polled at least this fully counts as complete (website + recaps).
@@ -432,6 +452,7 @@ module.exports = {
   FULL_COVERAGE,
   serviceDayStartMs,
   coverageFor,
+  getVehicleTrip,
   snapshotScheduledTrips,
   updateDailyCoverage,
   readDailyCancellationInputs,

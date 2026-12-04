@@ -149,6 +149,9 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
   - **Site:** shown on CTA line and bus route pages (chicago-transit-alerts
     `CtaCancellationStats`). Summary figures use completed service days only; the
     in-progress day is a faded "so far" bar.
+- **Train schedule adherence**: train gap and bunching posts tag runs "(4 min
+  late)" from the run's `trip_id` (`cta_vehicle_trips`) and that trip's stop
+  curve (`sched_rail_stops`). `src/train/adherence.js`; docs/BUNCHING.md.
 - **Weekly/monthly recaps** (bus + train): a third post in the recap thread,
   after the gap-chart reply, gives trips CTA cancelled as a share of trips
   scheduled (`src/shared/cancellationRecap.js`).

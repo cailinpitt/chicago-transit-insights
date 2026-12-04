@@ -741,6 +741,85 @@ function scheduleDeviationMin(vehicle, now = new Date()) {
   return dev;
 }
 
+// --- Train schedule adherence (trip_id from CTA GTFS-realtime) ---
+
+// Stations are far apart and track curves between them, so a train sits
+// farther off the straight station-to-station chord than a bus does off its
+// stop path. Same tolerance pulse uses for "on the line".
+const MAX_RAIL_OFFROUTE_FT = 1500;
+// A segment counts only if it runs within this of the train's heading: loop
+// lines (Brown/Orange/Pink) schedule the round trip as one trip, so the same
+// track appears twice, once per direction.
+const MAX_HEADING_DIFF_DEG = 90;
+
+// One rail trip's scheduled stop curve [{ lat, lon, schedSec }], or null when
+// the schedule DB predates sched_rail_stops or lacks the trip.
+let _railStopsStmt;
+function railStopsForTrip(tripId) {
+  const db = schedDb();
+  if (!db || tripId == null) return null;
+  if (_railStopsStmt === undefined) {
+    try {
+      _railStopsStmt = db.prepare(
+        'SELECT lat, lon, sched_sec AS schedSec FROM sched_rail_stops WHERE trip_id = ? ORDER BY seq',
+      );
+    } catch {
+      _railStopsStmt = null;
+    }
+  }
+  const rows = _railStopsStmt?.all(String(tripId)) ?? [];
+  return rows.length >= 2 ? rows : null;
+}
+
+// Every segment's projection of (lat, lon): { distFt, schedSec, bearing }.
+// Pure; exported for testing.
+function segmentProjections(stops, lat, lon) {
+  const ftPerDegLon = FT_PER_DEG * Math.cos((lat * Math.PI) / 180);
+  const px = lon * ftPerDegLon;
+  const py = lat * FT_PER_DEG;
+  const out = [];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const ax = stops[i].lon * ftPerDegLon;
+    const ay = stops[i].lat * FT_PER_DEG;
+    const dx = stops[i + 1].lon * ftPerDegLon - ax;
+    const dy = stops[i + 1].lat * FT_PER_DEG - ay;
+    const len2 = dx * dx + dy * dy;
+    if (len2 === 0) continue;
+    const t = Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / len2));
+    out.push({
+      distFt: Math.hypot(px - (ax + t * dx), py - (ay + t * dy)),
+      schedSec: stops[i].schedSec + t * (stops[i + 1].schedSec - stops[i].schedSec),
+      bearing: ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360,
+    });
+  }
+  return out;
+}
+
+const headingDiff = (a, b) => {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+};
+
+// Minutes late (+) / early (−) for a train at { lat, lon, heading } on the
+// trip `stops`, at `nowSec` on the service-day clock; null when it can't be
+// placed confidently. Among segments the train is on (and heading along), the
+// one scheduled nearest `nowSec` wins, which picks the right leg of a loop
+// line's round trip. Pure.
+function railDeviationMin(stops, { lat, lon, heading }, nowSec) {
+  if (!stops || stops.length < 2 || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const candidates = segmentProjections(stops, lat, lon).filter(
+    (c) =>
+      c.distFt <= MAX_RAIL_OFFROUTE_FT &&
+      (!Number.isFinite(heading) || headingDiff(c.bearing, heading) <= MAX_HEADING_DIFF_DEG),
+  );
+  if (candidates.length === 0) return null;
+  const best = candidates.reduce((b, c) =>
+    Math.abs(nowSec - c.schedSec) < Math.abs(nowSec - b.schedSec) ? c : b,
+  );
+  const dev = (nowSec - best.schedSec) / 60;
+  return Number.isFinite(dev) && Math.abs(dev) <= MAX_PLAUSIBLE_DEV_MIN ? dev : null;
+}
+
 // How long CTA's timetable says a bus takes to travel from `from` to `to`
 // (both { lat, lon }), read off the scheduled trip curve anchored by
 // `{ route, schedStartSec }` — normally the trailing bus's own trip. This is
@@ -778,6 +857,9 @@ function scheduledTraverseMin({ route, schedStartSec } = {}, from, to) {
 module.exports = {
   loadIndex,
   scheduleDeviationMin,
+  railStopsForTrip,
+  segmentProjections,
+  railDeviationMin,
   schedTrip,
   trainDirectionId,
   scheduledTrainDepartures,

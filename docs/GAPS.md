@@ -32,11 +32,11 @@ The post **names the empty stretch as a range** between the two stations flankin
 
 The map highlights the empty stretch, tags the two trains **L** (last seen, the one that just passed) and **N** (next up, the one riders are waiting on), and labels the same flanking stations the post names. The post spells the two roles out instead of `(last)`/`(next)` — "the last train" reads as the final train of the night, which is the opposite of what we mean.
 
-On **bus** gaps, the two flanking buses also carry schedule adherence when we can compute it — often the gap itself is a late "next up" bus, so showing it makes the cause legible:
+On **bus and train** gaps, the two flanking vehicles also carry schedule adherence when we can compute it — often the gap itself is a late "next up" bus, so showing it makes the cause legible:
 
 > Last seen: #1934 (on time) · Next up: #8021 (15 min late)
 
-This reuses `scheduleDeviationMin` (see [BUNCHING.md](./BUNCHING.md#schedule-adherence--scheduledeviationmin-bus-only) for how the late/early minutes are derived from each bus's self-reported scheduled start). Either bus may be unplaceable, in which case it shows the bare id. Trains have no per-vehicle schedule anchor, so train gap posts stay id-only.
+This reuses `scheduleDeviationMin` (see [BUNCHING.md](./BUNCHING.md#schedule-adherence--scheduledeviationmin-bus-only) for how the late/early minutes are derived from each bus's self-reported scheduled start). Either bus may be unplaceable, in which case it shows the bare id. Train gap posts carry the same `(N min late)` tags since 2026-12-04, via `trainScheduleDeviationMin` (the run's GTFS-realtime `trip_id`; see BUNCHING.md).
 
 #### When adherence looks like it contradicts the gap
 

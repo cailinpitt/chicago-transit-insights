@@ -38,6 +38,7 @@ const trainLines = require('../../src/train/data/trainLines.json');
 const trainStations = require('../../src/train/data/trainStations.json');
 
 const { findStationByDestination } = require('../../src/train/findStation');
+const { trainScheduleDeviationMin } = require('../../src/train/adherence');
 
 const TRAIN_GAP_DAILY_CAP = 2;
 
@@ -240,7 +241,15 @@ async function main() {
       });
   }
   if (cancelledNow) console.log(`CTA cancellations running now in this direction: ${cancelledNow}`);
-  const text = buildPostText(gap, callouts, { cancelledNow });
+  // Schedule adherence for the two trains flanking the gap (+ late / − early).
+  const leadingDev = trainScheduleDeviationMin(gap.leading, Date.now());
+  const trailingDev = trainScheduleDeviationMin(gap.trailing, Date.now());
+  if (leadingDev != null || trailingDev != null) {
+    console.log(
+      `Schedule adherence: last-seen #${gap.leading?.rn} ${leadingDev != null ? `${leadingDev.toFixed(1)}m` : 'n/a'}, next-up #${gap.trailing?.rn} ${trailingDev != null ? `${trailingDev.toFixed(1)}m` : 'n/a'}`,
+    );
+  }
+  const text = buildPostText(gap, callouts, { cancelledNow, leadingDev, trailingDev });
   const alt = buildAltText(gap);
 
   if (argv['dry-run']) {

@@ -268,6 +268,7 @@ const MIN_HEADWAY_MIN = { bus: 2, rail: 1.5 };
 // each run so it tracks today's active service like index.json.
 function writeScheduleDb({
   busTripStops,
+  railTripStops = new Map(),
   tripMeta,
   firstDeparture,
   lastArrival,
@@ -303,6 +304,16 @@ function writeScheduleDb({
       start_sec INTEGER,
       end_sec INTEGER
     );
+    -- Rail trips' scheduled stop curves, keyed by trip_id (the realtime feed
+    -- binds each train run to one): train schedule adherence.
+    CREATE TABLE sched_rail_stops (
+      trip_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      lat REAL NOT NULL,
+      lon REAL NOT NULL,
+      sched_sec INTEGER NOT NULL,
+      PRIMARY KEY (trip_id, seq)
+    ) WITHOUT ROWID;
     CREATE TABLE sched_service_dates (
       service_id TEXT NOT NULL,
       date TEXT NOT NULL,
@@ -355,6 +366,22 @@ function writeScheduleDb({
       );
     }
   })();
+  const insertRail = db.prepare(
+    'INSERT OR REPLACE INTO sched_rail_stops (trip_id, seq, lat, lon, sched_sec) VALUES (?, ?, ?, ?, ?)',
+  );
+  let railRows = 0;
+  db.transaction(() => {
+    for (const [tripId, stopList] of railTripStops) {
+      for (const st of stopList) {
+        const stop = byStopId.get(st.stopId);
+        const lat = parseFloat(stop?.stop_lat);
+        const lon = parseFloat(stop?.stop_lon);
+        if (st.schedSec == null || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        insertRail.run(tripId, st.seq, lat, lon, st.schedSec);
+        railRows++;
+      }
+    }
+  })();
   const insertDate = db.prepare('INSERT INTO sched_service_dates (service_id, date) VALUES (?, ?)');
   db.transaction(() => {
     for (const [sid, date] of serviceDates) insertDate.run(sid, date);
@@ -364,7 +391,7 @@ function writeScheduleDb({
   db.close();
   const bytes = Fs.statSync(SCHED_DB_PATH).size;
   console.log(
-    `  wrote ${rows} stop rows across ${trips} bus trips, ${tripMeta.size} sched_trips (${(bytes / 1024 / 1024).toFixed(1)} MB)`,
+    `  wrote ${rows} stop rows across ${trips} bus trips, ${railRows} rail stop rows, ${tripMeta.size} sched_trips (${(bytes / 1024 / 1024).toFixed(1)} MB)`,
   );
 }
 
@@ -439,10 +466,12 @@ async function main() {
   const lastStopId = new Map(); // trip_id → stop_id
   const lastArrival = new Map(); // trip_id → seconds (last-stop arrival)
   const lastSeq = new Map();
-  // Every stop of every in-scope BUS trip, for the schedule-adherence curve:
-  // trip_id → [{ seq, stopId, schedSec }]. Bus only — rail adherence isn't a
-  // consumer yet and would roughly double the row count.
+  // Every stop of every in-scope trip, for the schedule-adherence curves:
+  // trip_id → [{ seq, stopId, schedSec }]. Bus → sched_stops (keyed by the
+  // live bus's stst); rail → sched_rail_stops (keyed by trip_id, which the
+  // GTFS-realtime feed binds each train run to). Rail is ~5k trips, small.
   const busTripStops = new Map();
+  const railTripStops = new Map();
 
   let header = null;
   let tripIdIdx = -1;
@@ -464,14 +493,13 @@ async function main() {
     const tripId = parts[tripIdIdx];
     if (!tripMeta.has(tripId)) return;
     const seq = parseInt(parts[seqIdx], 10);
-    if (tripMeta.get(tripId).mode === 'bus') {
-      if (!busTripStops.has(tripId)) busTripStops.set(tripId, []);
-      busTripStops.get(tripId).push({
-        seq,
-        stopId: parts[stopIdIdx],
-        schedSec: parseGtfsTime(parts[arrIdx]),
-      });
-    }
+    const stopsByTrip = tripMeta.get(tripId).mode === 'bus' ? busTripStops : railTripStops;
+    if (!stopsByTrip.has(tripId)) stopsByTrip.set(tripId, []);
+    stopsByTrip.get(tripId).push({
+      seq,
+      stopId: parts[stopIdIdx],
+      schedSec: parseGtfsTime(parts[arrIdx]),
+    });
     const prevFirst = firstSeq.get(tripId);
     if (prevFirst === undefined || seq < prevFirst) {
       firstSeq.set(tripId, seq);
@@ -520,6 +548,7 @@ async function main() {
 
   writeScheduleDb({
     busTripStops,
+    railTripStops,
     tripMeta,
     firstDeparture,
     lastArrival,

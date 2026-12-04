@@ -134,3 +134,10 @@ test('buildPostText adds CTA-confirmed cancellations running now, only when > 0'
   assert.match(long, /CTA has cancelled 2 trips/);
   assert.ok([...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(long)].length <= 300);
 });
+
+test('buildPostText adds schedule adherence to Last seen / Next up runs', () => {
+  const g = { ...gap, leading: { ...gap.leading, rn: '401' }, trailing: { rn: '405' } };
+  const text = buildPostText(g, [], { leadingDev: 2.4, trailingDev: 11.6 });
+  assert.match(text, /Last seen: #401 \(2 min late\) · Next up: #405 \(12 min late\)/);
+  assert.match(buildPostText(g, [], { trailingDev: null }), /Next up: #405$/m);
+});

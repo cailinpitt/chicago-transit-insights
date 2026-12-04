@@ -1,7 +1,13 @@
 const { LINE_NAMES, shortStationName } = require('./api');
 const { assignTrainNumbers } = require('./bunching');
 const { formatCallouts } = require('../shared/history');
-const { formatDistance, formatMinSec, elapsedMinutesLabel } = require('../shared/format');
+const { firstThatFits } = require('../shared/post');
+const {
+  formatDistance,
+  formatMinSec,
+  elapsedMinutesLabel,
+  formatDeviation,
+} = require('../shared/format');
 
 function buildPostText(bunch, callouts = [], opts = {}) {
   const lineName = LINE_NAMES[bunch.line];
@@ -12,13 +18,21 @@ function buildPostText(bunch, callouts = [], opts = {}) {
   // reader can tie a numbered disc back to its train. Listed in number order
   // (matches track order) so the parenthetical reads 1, 2, 3… down the line.
   const labels = assignTrainNumbers(bunch.trains);
-  const runs = bunch.trains
-    .filter((t) => t.rn != null)
-    .map((t) => ({ label: `#${t.rn}`, n: labels.get(t.rn) }))
-    .sort((a, b) => a.n - b.n)
-    .map((x) => `${x.label} (${x.n})`)
-    .join(', ');
-  const runsLine = runs ? `\n\nRuns: ${runs}` : '';
+  // Optional per-run schedule adherence (Map rn → minutes, + late / − early,
+  // from src/train/adherence.js): "#912 (1, 4 min late)". Trains we couldn't
+  // place keep the bare number.
+  const runsLineFor = (deviations) => {
+    const runs = bunch.trains
+      .filter((t) => t.rn != null)
+      .map((t) => ({ label: `#${t.rn}`, n: labels.get(t.rn), dev: deviations?.get(t.rn) }))
+      .sort((a, b) => a.n - b.n)
+      .map((x) => {
+        const d = formatDeviation(x.dev);
+        return d ? `${x.label} (${x.n}, ${d})` : `${x.label} (${x.n})`;
+      })
+      .join(', ');
+    return runs ? `\n\nRuns: ${runs}` : '';
+  };
   // The gap the bunch leaves behind it is the rider-facing cost — the wait the
   // next person on the platform faces. Distance always; minutes when a
   // scheduled pace is known.
@@ -27,9 +41,13 @@ function buildPostText(bunch, callouts = [], opts = {}) {
         opts.gapBehind.minutes != null ? ` / ~${opts.gapBehind.minutes} min` : ''
       } behind`
     : '';
-  const base = `🚆 ${lineName} Line — to ${dest}\n\n${count} trains within ${formatDistance(bunch.spanFt)} near ${station}${gapLine}${runsLine}`;
   const tail = formatCallouts(callouts);
-  return tail ? `${base}\n\n${tail}` : base;
+  const compose = (deviations, withTail) => {
+    const base = `🚆 ${lineName} Line — to ${dest}\n\n${count} trains within ${formatDistance(bunch.spanFt)} near ${station}${gapLine}${runsLineFor(deviations)}`;
+    return withTail && tail ? `${base}\n\n${tail}` : base;
+  };
+  // Bluesky caps posts at 300 graphemes: shed adherence, then callouts.
+  return firstThatFits([compose(opts.deviations, true), compose(null, true), compose(null, false)]);
 }
 
 function buildAltText(bunch) {

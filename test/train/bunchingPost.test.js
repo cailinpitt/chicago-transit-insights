@@ -63,3 +63,24 @@ test('buildPostText lists runs with their map number in increasing order', () =>
   const text = buildPostText(numbered);
   assert.ok(text.includes('Runs: #406 (1), #413 (2)'));
 });
+
+test('buildPostText tags runs with schedule adherence and sheds it to fit 300', () => {
+  const withRuns = {
+    ...bunch,
+    trains: [
+      { rn: '912', destination: 'Howard', nextStation: 'Fullerton', lat: 41.92, lon: -87.65 },
+      { rn: '913', destination: 'Howard', nextStation: 'Fullerton', lat: 41.921, lon: -87.65 },
+    ],
+  };
+  const deviations = new Map([
+    ['912', 4.2],
+    ['913', -0.3],
+  ]);
+  const text = buildPostText(withRuns, [], { deviations });
+  assert.match(text, /#\d+ \(\d, (4 min late|on time)\)/);
+  assert.match(text, /4 min late/);
+  assert.match(text, /on time/);
+  assert.doesNotMatch(buildPostText(withRuns), /late|on time/);
+  const long = buildPostText(withRuns, ['x'.repeat(200)], { deviations });
+  assert.ok([...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(long)].length <= 300);
+});

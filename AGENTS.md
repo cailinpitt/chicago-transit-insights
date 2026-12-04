@@ -70,8 +70,10 @@ Brief list; deeper rationale in the linked deep-dives.
 - **`fetch-gtfs.js` also writes `data/gtfs/schedule.sqlite`** (~180 MB,
   gitignored): per-trip scheduled stop curves keyed by `(route, start_sec)`,
   the substrate for `scheduleDeviationMin` (bus late/early in bunching + gap
-  posts). Rebuilt from scratch each run; absent file → adherence silently omits,
-  it doesn't throw. See `docs/BUNCHING.md`.
+  posts). Also `sched_rail_stops` (rail stop curves keyed by `trip_id`, for
+  `trainScheduleDeviationMin`), `sched_trips` and `sched_service_dates`.
+  Rebuilt from scratch each run; absent file or table → adherence silently
+  omits, it doesn't throw. See `docs/BUNCHING.md`.
 - **Don't merge the active vs. headway/duration loops in `fetch-gtfs.js`**.
   `activeByHour` is keyed per direction and counts every revenue trip;
   `headways`/`durations` are keyed **per pattern** (origin→dest, after the

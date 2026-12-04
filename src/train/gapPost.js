@@ -1,6 +1,11 @@
 const { LINE_NAMES, shortStationName } = require('./api');
 const { formatCallouts } = require('../shared/history');
-const { formatMinutes, elapsedMinutesLabel, formatDistance } = require('../shared/format');
+const {
+  formatMinutes,
+  elapsedMinutesLabel,
+  formatDistance,
+  formatDeviation,
+} = require('../shared/format');
 const { firstThatFits } = require('../shared/post');
 
 // opts.cancelledNow: CTA-confirmed cancellations in this direction scheduled to
@@ -24,8 +29,14 @@ function buildPostText(gap, callouts = [], opts = {}) {
   // next one a rider is waiting for. "(last)/(next)" read as ambiguous ("last
   // train" = final train of the night), so spell the rider roles out — the map
   // tags the two discs L/N to match.
-  const lastSeen = gap.leading?.rn ? `#${gap.leading.rn}` : null;
-  const nextUp = gap.trailing?.rn ? `#${gap.trailing.rn}` : null;
+  // Schedule adherence (opts.leadingDev/trailingDev, minutes, + late / − early,
+  // from src/train/adherence.js); an unplaceable train keeps the bare run.
+  const devSuffix = (min) => {
+    const d = formatDeviation(min);
+    return d ? ` (${d})` : '';
+  };
+  const lastSeen = gap.leading?.rn ? `#${gap.leading.rn}${devSuffix(opts.leadingDev)}` : null;
+  const nextUp = gap.trailing?.rn ? `#${gap.trailing.rn}${devSuffix(opts.trailingDev)}` : null;
   const runsLine =
     lastSeen || nextUp
       ? `\n\n${[lastSeen && `Last seen: ${lastSeen}`, nextUp && `Next up: ${nextUp}`].filter(Boolean).join(' · ')}`

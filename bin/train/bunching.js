@@ -12,6 +12,7 @@ const {
 } = require('../../src/train/bunching');
 const { buildLinePolyline } = require('../../src/train/speedmap');
 const { expectedTrainTripMinutes } = require('../../src/shared/gtfs');
+const { trainScheduleDeviationMin } = require('../../src/train/adherence');
 const { renderTrainBunching } = require('../../src/map');
 const { captureTrainBunchingVideo } = require('../../src/train/bunchingVideo');
 const { loginTrain, postWithImage, postWithVideo, postText } = require('../../src/train/bluesky');
@@ -194,7 +195,20 @@ async function main() {
     );
   }
 
-  const text = buildPostText(bunch, callouts, { gapBehind });
+  // Schedule adherence per run (+ late / − early), tied to the disc number.
+  const deviations = new Map();
+  const nowMs = Date.now();
+  for (const t of bunch.trains) {
+    const dev = trainScheduleDeviationMin(t, nowMs);
+    if (dev != null) deviations.set(t.rn, dev);
+  }
+  if (deviations.size > 0) {
+    console.log(
+      `Schedule adherence: ${[...deviations.entries()].map(([rn, m]) => `#${rn} ${m >= 0 ? '+' : ''}${m.toFixed(1)}m`).join(', ')}`,
+    );
+  }
+
+  const text = buildPostText(bunch, callouts, { gapBehind, deviations });
   const alt = buildAltText(bunch);
 
   if (argv['dry-run']) {
