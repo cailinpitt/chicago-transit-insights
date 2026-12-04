@@ -300,6 +300,22 @@ A cold run is only posted once it's *already* been cold a while, so the back-dat
 
 The admit gate (`coldMs` / `passLong`/`passMulti`/`passSolo`) deliberately stays on the narrow-window value, so onset recovery changes only the *reported* start, never detection sensitivity. Events already on record when this shipped were backfilled once from retained positions (7-day retention bounded how far back that reached); the live detector handles everything from then on.
 
+### CTA-confirmed cancellations on pulse posts
+
+Cold-stretch (train) and blackout (bus) pulse posts add "CTA has cancelled N Blue
+Line trips that should be running now" (bus: "N #79 trips") when CTA's
+GTFS-realtime feed has confirmed cancellations whose scheduled window covers now
+(docs/CTA_GTFS_RT.md).
+
+- **Line-wide, not per-direction:** a cold stretch can span both directions.
+- **Not on held-train / stuck-bus posts:** those are incidents, not missing
+  service.
+- **Omitted** when the count is 0 or the feed wasn't polled continuously for the
+  last 10 min.
+- **Shed under the 300-grapheme limit** only after every evidence tier is gone.
+
+Context only: it doesn't change when pulse fires or clears.
+
 ### Step 6 — bot-side clear
 
 When `pulse_state` rolls off after `CLEAR_TICKS_TO_RESET = 3` clean ticks, `bin/train/pulse.js#postClearReply` posts a `✅ <Line> trains running through X ↔ Y again` reply directly under `active_post_uri` (the pinned URI on the pulse_state row) and releases the per-segment cooldown so a fresh outage on the same stretch can post immediately. The previous 24h time-window lookup to find the pulse post is gone — pinning is exact, so a clear can't accidentally reply under a different recent pulse on the same line. Two safeguards:

@@ -3,7 +3,9 @@ const { formatCallouts } = require('../shared/history');
 const { formatMinutes, elapsedMinutesLabel, formatDistance } = require('../shared/format');
 const { firstThatFits } = require('../shared/post');
 
-function buildPostText(gap, callouts = []) {
+// opts.cancelledNow: CTA-confirmed cancellations in this direction scheduled to
+// be running now (ghostCancellations.cancelledRunningNow); shown when > 0.
+function buildPostText(gap, callouts = [], opts = {}) {
   const lineName = LINE_NAMES[gap.line];
   const dest = gap.leading.destination;
   // Name the empty stretch as a range between the stations flanking it. A long
@@ -33,14 +35,24 @@ function buildPostText(gap, callouts = []) {
   // span actually measures the distance between the two trains bracketing the
   // stretch. Tilde on the modeled span: it's a distance/speed estimate, not a
   // measured ETA (see docs/GAPS.md). The schedule headway stays bare — a lookup.
+  const n = opts.cancelledNow;
+  const cancelledLine =
+    n > 0
+      ? `\n\nCTA has cancelled ${n} trip${n === 1 ? '' : 's'} toward ${dest} that should be running now.`
+      : '';
   const tail = formatCallouts(callouts);
-  const compose = ({ runs = runsLine, extra = tail } = {}) => {
-    const base = `🕳️ ${lineName} Line — to ${dest}\n\nNo trains${whereClause} — a ~${formatMinutes(gap.gapMin)} gap, scheduled every ${formatMinutes(gap.expectedMin)}${runs}`;
+  const compose = ({ runs = runsLine, cancelled = cancelledLine, extra = tail } = {}) => {
+    const base = `🕳️ ${lineName} Line — to ${dest}\n\nNo trains${whereClause} — a ~${formatMinutes(gap.gapMin)} gap, scheduled every ${formatMinutes(gap.expectedMin)}${runs}${cancelled}`;
     return extra ? `${base}\n\n${extra}` : base;
   };
   // Bluesky caps posts at 300 graphemes; parallel to the bus builder, shed
   // optional detail rather than have the post rejected.
-  return firstThatFits([compose(), compose({ runs: '' }), compose({ runs: '', extra: '' })]);
+  return firstThatFits([
+    compose(),
+    compose({ runs: '' }),
+    compose({ runs: '', extra: '' }),
+    compose({ runs: '', extra: '', cancelled: '' }),
+  ]);
 }
 
 function buildAltText(gap) {

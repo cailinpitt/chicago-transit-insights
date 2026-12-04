@@ -185,3 +185,19 @@ test('buildGapVideoPostText falls back to "the middle of the gap" with no stop n
   assert.ok(text.includes('reached the middle of the gap'));
   assert.ok(text.includes('~39 min Route 147'));
 });
+
+test('buildPostText adds CTA-confirmed cancellations running now, only when > 0', () => {
+  assert.match(
+    buildPostText(gap, pattern, stop, [], { cancelledNow: 3 }),
+    /CTA has cancelled 3 Southbound trips that should be running now\./,
+  );
+  assert.match(
+    buildPostText(gap, pattern, stop, [], { cancelledNow: 1 }),
+    /cancelled 1 Southbound trip that/,
+  );
+  for (const cancelledNow of [0, null, undefined])
+    assert.doesNotMatch(
+      buildPostText(gap, pattern, stop, [], { cancelledNow }),
+      /CTA has cancelled/,
+    );
+});

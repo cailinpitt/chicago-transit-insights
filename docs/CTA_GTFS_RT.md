@@ -127,6 +127,12 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
 - **Ghost posts** (bus + train): "· CTA cancelled N trips" / "· no
   cancellations from CTA" on each line, plus the `ghost_evaluations` log.
   Display and evidence only; firing is unchanged.
+- **Gap and pulse posts** (bus + train): a line naming how many confirmed
+  cancellations should be running now. Gaps count only the gap's direction
+  (loop-line train gaps skipped); pulse counts line- or route-wide.
+  `cancelledRunningNow` in `src/shared/ghostCancellations.js`; shown only when
+  > 0 and the feed was polled continuously for 10 min. docs/GAPS.md,
+  docs/ALERTS.md.
 - **Service-cut heads-up** (trains, **record-only**). After each train-pulse
   run, `runServiceCuts` in `bin/train/pulse.js` checks every line and direction
   for CTA having cancelled **≥ 3 and ≥ 30%** of the departures scheduled in the

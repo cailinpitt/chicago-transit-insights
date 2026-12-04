@@ -263,3 +263,44 @@ test('buildBusHeldPostText threads under open CTA alert when present', () => {
   );
   assert.match(text, /See CTA alert in this thread/);
 });
+
+test('pulse posts add line-wide CTA cancellations running now (cold only, > 0)', () => {
+  const cold = {
+    line: 'blue',
+    suspendedSegment: { from: 'Damen', to: 'Logan Square' },
+    alternative: null,
+    reason: null,
+    source: 'observed',
+    evidence: {
+      runLengthMi: 2.1,
+      minutesSinceLastTrain: 22,
+      lookbackMin: 20,
+      trainsOutsideRun: 9,
+      headwayMin: 8,
+    },
+    detectedAt: 1_700_000_000_000,
+  };
+  const opts = { cancelledNow: 3, cancelledLabel: 'Blue Line' };
+  const text = buildPostText(cold, opts);
+  assert.match(text, /CTA has cancelled 3 Blue Line trips that should be running now\./);
+  assert.ok([...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(text)].length <= 300);
+  assert.doesNotMatch(buildPostText(cold, { ...opts, cancelledNow: 0 }), /CTA has cancelled/);
+  assert.doesNotMatch(buildPostText(cold), /CTA has cancelled/);
+  assert.doesNotMatch(
+    buildPostText(
+      { ...cold, kind: 'held', evidence: { held: { trainCount: 2, stationaryMs: 600000 } } },
+      opts,
+    ),
+    /CTA has cancelled/,
+  );
+});
+
+test('bus pulse post adds route-wide CTA cancellations running now when > 0', () => {
+  const c = { route: '79', name: '79th', lookbackMin: 30, minHeadwayMin: 10 };
+  assert.match(
+    buildBusPostText(c, { cancelledNow: 1 }),
+    /CTA has cancelled 1 #79 trip that should be running now\./,
+  );
+  assert.doesNotMatch(buildBusPostText(c, { cancelledNow: 0 }), /CTA has cancelled/);
+  assert.doesNotMatch(buildBusPostText(c), /CTA has cancelled/);
+});

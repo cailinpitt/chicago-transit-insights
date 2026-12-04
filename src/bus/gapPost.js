@@ -57,6 +57,13 @@ function buildPostText(gap, pattern, stop, callouts = [], opts = {}) {
   const missingLine = explainMissing
     ? '\n\nBoth buses here are near schedule — the gap is from trips missing between them.'
     : '';
+  // CTA-confirmed cancellations in this direction scheduled to be running now
+  // (opts.cancelledNow, ghostCancellations.cancelledRunningNow); shown when > 0.
+  const n = opts.cancelledNow;
+  const cancelledLine =
+    n > 0
+      ? `\n\nCTA has cancelled ${n} ${pattern.direction} trip${n === 1 ? '' : 's'} that should be running now.`
+      : '';
   // Frame the number as a gap *between buses*, not "no bus for ~N min" — that
   // older phrasing read as "N minutes since a bus was here," but the span
   // measures the distance between the two buses bracketing the stretch. Tilde:
@@ -66,9 +73,10 @@ function buildPostText(gap, pattern, stop, callouts = [], opts = {}) {
     at = whereClause,
     buses = busesLine,
     missing = missingLine,
+    cancelled = cancelledLine,
     extra = tail,
   } = {}) => {
-    const base = `🕳️ ${routeTitle(gap.route)} — ${pattern.direction}\n\nNo buses${at} — a ~${formatMinutes(gap.gapMin)} gap, scheduled around every ${formatMinutes(gap.expectedMin)} this hour${buses}${missing}`;
+    const base = `🕳️ ${routeTitle(gap.route)} — ${pattern.direction}\n\nNo buses${at} — a ~${formatMinutes(gap.gapMin)} gap, scheduled around every ${formatMinutes(gap.expectedMin)} this hour${buses}${missing}${cancelled}`;
     return extra ? `${base}\n\n${extra}` : base;
   };
   // Bluesky caps posts at 300 graphemes. Shed optional detail, least important
@@ -80,6 +88,7 @@ function buildPostText(gap, pattern, stop, callouts = [], opts = {}) {
     compose({ missing: '', buses: '' }),
     compose({ missing: '', buses: '', at: shortWhere }),
     compose({ missing: '', buses: '', at: shortWhere, extra: '' }),
+    compose({ missing: '', buses: '', at: shortWhere, extra: '', cancelled: '' }),
   ]);
 }
 

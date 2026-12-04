@@ -109,3 +109,28 @@ test('buildGapVideoPostText falls back to leading.nextStation when nearStation i
   const text = buildGapVideoPostText(g, result);
   assert.ok(text.includes('Belmont'));
 });
+
+test('buildPostText adds CTA-confirmed cancellations running now, only when > 0', () => {
+  const blue = { ...gap, line: 'blue', leading: { destination: 'Forest Park' } };
+  assert.match(
+    buildPostText(blue, [], { cancelledNow: 2 }),
+    /CTA has cancelled 2 trips toward Forest Park that should be running now\./,
+  );
+  assert.match(buildPostText(blue, [], { cancelledNow: 1 }), /cancelled 1 trip toward/);
+  assert.doesNotMatch(buildPostText(blue, [], { cancelledNow: 0 }), /CTA has cancelled/);
+  assert.doesNotMatch(buildPostText(blue), /CTA has cancelled/);
+  // Sheds the cancellation line last, after runs and callouts, under the 300 limit.
+  const long = buildPostText(
+    {
+      ...blue,
+      leading: { destination: 'Forest Park', rn: '101' },
+      trailing: { rn: '102' },
+      flankBefore: { name: 'Illinois Medical District' },
+      flankAfter: { name: 'Cicero (Forest Park Branch)' },
+    },
+    ['x'.repeat(150)],
+    { cancelledNow: 2 },
+  );
+  assert.match(long, /CTA has cancelled 2 trips/);
+  assert.ok([...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(long)].length <= 300);
+});

@@ -1,6 +1,6 @@
-// CTA-confirmed trip cancellations (GTFS-realtime) matched to the hourly ghost
-// detectors' groups. Display + evidence only: ghost firing is unchanged
-// (plan-12-4-26.md, "Decisions"). docs/GHOSTING.md.
+// CTA-confirmed trip cancellations (GTFS-realtime) matched to detector groups:
+// the hourly ghosts (docs/GHOSTING.md) and gap posts (docs/GAPS.md). Display +
+// evidence only: no detector's firing depends on it (plan-12-4-26.md).
 
 const {
   chicagoServiceDate,
@@ -82,6 +82,32 @@ function cancellationPhrase(summary) {
   return `CTA cancelled ${summary.trips} trip${summary.trips === 1 ? '' : 's'}`;
 }
 
+// How many confirmed cancellations on `route` in the matched direction were
+// scheduled to be running at `now` (their trip window covers it). Null when the
+// GTFS-rt feed wasn't polled continuously for the last 10 min, so a count is
+// never shown from stale data.
+function cancelledRunningNow({ kind, route, matchesDirection = () => true, now }, deps = {}) {
+  const {
+    healthy = () => isCtaRtFeedHealthy(now, 10 * 60 * 1000),
+    byRoute = (serviceDate) => getCancellationsByRoute({ kind, serviceDate }),
+  } = deps;
+  try {
+    if (!healthy()) return null;
+    const sec = serviceSecondsOfDay(now);
+    return (byRoute(chicagoServiceDate(now)).get(String(route)) || []).filter(
+      (c) =>
+        c.startSec != null &&
+        c.endSec != null &&
+        c.startSec <= sec &&
+        sec < c.endSec &&
+        matchesDirection(c),
+    ).length;
+  } catch (e) {
+    console.warn(`cancellations unavailable: ${e.message}`);
+    return null;
+  }
+}
+
 function recordGhostEvaluations(rows, now = Date.now()) {
   if (rows.length === 0) return;
   try {
@@ -123,5 +149,6 @@ module.exports = {
   loadGhostCancellations,
   summarizeFor,
   cancellationPhrase,
+  cancelledRunningNow,
   recordGhostEvaluations,
 };

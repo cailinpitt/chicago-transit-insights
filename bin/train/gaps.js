@@ -11,7 +11,15 @@ const { captureTrainGapVideo } = require('../../src/train/gapVideo');
 const { loginTrain, postWithImage, postText, postWithVideo } = require('../../src/train/bluesky');
 const { isOnCooldown } = require('../../src/shared/state');
 const { commitAndPost } = require('../../src/shared/postDetection');
-const { expectedTrainHeadwayMin } = require('../../src/shared/gtfs');
+const {
+  expectedTrainHeadwayMin,
+  isTrainLoopLine,
+  trainDirectionId,
+} = require('../../src/shared/gtfs');
+const {
+  cancelledRunningNow,
+  trainDirectionMatcher,
+} = require('../../src/shared/ghostCancellations');
 const history = require('../../src/shared/history');
 const {
   recentPulseOnLine,
@@ -215,7 +223,24 @@ async function main() {
     console.warn(`Map render failed (${e.message}); will post text-only`);
     image = null;
   }
-  const text = buildPostText(gap, callouts);
+  // Loop lines carry both legs of a round trip under one GTFS direction, so a
+  // per-direction count could include trips heading the other way: skip them.
+  let cancelledNow = null;
+  if (!isTrainLoopLine(gap.line)) {
+    const dirId = trainDirectionId(
+      gap.line,
+      findStationByDestination(gap.line, gap.leading.destination),
+    );
+    if (dirId != null)
+      cancelledNow = cancelledRunningNow({
+        kind: 'train',
+        route: gap.line,
+        matchesDirection: trainDirectionMatcher(dirId),
+        now: Date.now(),
+      });
+  }
+  if (cancelledNow) console.log(`CTA cancellations running now in this direction: ${cancelledNow}`);
+  const text = buildPostText(gap, callouts, { cancelledNow });
   const alt = buildAltText(gap);
 
   if (argv['dry-run']) {

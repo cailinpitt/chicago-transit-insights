@@ -18,6 +18,7 @@ const {
   scheduleDeviationMin,
   scheduledTraverseMin,
 } = require('../../src/shared/gtfs');
+const { cancelledRunningNow, busDirectionMatcher } = require('../../src/shared/ghostCancellations');
 const history = require('../../src/shared/history');
 const { setup, writeDryRunAsset, runBin } = require('../../src/shared/runBin');
 const {
@@ -319,7 +320,18 @@ async function main() {
     );
   }
 
-  const text = buildPostText(gap, pattern, chosenStop, callouts, { leadingDev, trailingDev });
+  const cancelledNow = cancelledRunningNow({
+    kind: 'bus',
+    route: gap.route,
+    matchesDirection: busDirectionMatcher(pattern.direction),
+    now: +now,
+  });
+  if (cancelledNow) console.log(`CTA cancellations running now in this direction: ${cancelledNow}`);
+  const text = buildPostText(gap, pattern, chosenStop, callouts, {
+    leadingDev,
+    trailingDev,
+    cancelledNow,
+  });
   const alt = buildAltText(gap, pattern, chosenStop);
 
   // The timelapse aims the next bus at the gap *midpoint*, not chosenStop (which

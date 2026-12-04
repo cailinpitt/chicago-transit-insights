@@ -26,6 +26,7 @@ const {
   resolveReplyRef,
 } = require('../../src/shared/bluesky');
 const { resolvedEventLink } = require('../../src/shared/eventLink');
+const { cancelledRunningNow } = require('../../src/shared/ghostCancellations');
 const { renderBusDisruptionRich } = require('../../src/map');
 const {
   buildBusPostText,
@@ -230,7 +231,10 @@ async function handleCandidate(candidate, agentGetter, now) {
           { route, name: routeNames[route] || route, candidate },
           { ctaAlertOpen: ctaAlertOpenInitial },
         )
-      : buildBusPostText(candidate, { ctaAlertOpen: ctaAlertOpenInitial });
+      : buildBusPostText(candidate, {
+          ctaAlertOpen: ctaAlertOpenInitial,
+          cancelledNow: cancelledRunningNow({ kind: 'bus', route, now: Date.now() }),
+        });
     console.log(`--- DRY RUN bus pulse ${route} (${isHeld ? 'held' : 'blackout'}) ---\n${text}`);
     recordDisruption(
       {
@@ -273,7 +277,10 @@ async function handleCandidate(candidate, agentGetter, now) {
   const ctaAlertOpen = !!replyRef || ctaAlertOpenInitial;
   const text = isHeld
     ? buildBusHeldPostText({ route, name: routeNames[route] || route, candidate }, { ctaAlertOpen })
-    : buildBusPostText(candidate, { ctaAlertOpen });
+    : buildBusPostText(candidate, {
+        ctaAlertOpen,
+        cancelledNow: cancelledRunningNow({ kind: 'bus', route, now: Date.now() }),
+      });
 
   // Render a route map: held posts pin the cluster + dim everything outside
   // it; blackouts dim the whole route + label terminals. Falls back to

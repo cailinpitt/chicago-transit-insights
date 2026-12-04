@@ -236,3 +236,29 @@ test('metrics: ghost evaluation outcomes and cancellation-backed drops', () => {
   assert.equal(get('ghost_fired_unannounced_24h', { kind: 'train' }), 1);
   assert.equal(get('ghost_cancellation_backed_drops_24h', { kind: 'train' }), 1);
 });
+
+test('cancelledRunningNow counts confirmed trips whose window covers now, in direction', () => {
+  const { cancelledRunningNow } = require('../../src/shared/ghostCancellations');
+  // NOW = 14:08 CST.
+  const byRoute = () =>
+    new Map([
+      [
+        'blue',
+        [
+          { directionId: 0, startSec: 13 * H + 30 * 60, endSec: 14 * H + 40 * 60 }, // running
+          { directionId: 0, startSec: 14 * H + 20 * 60, endSec: 15 * H + 30 * 60 }, // not yet
+          { directionId: 1, startSec: 13 * H + 50 * 60, endSec: 15 * H }, // other way
+          { directionId: 0, startSec: null, endSec: null }, // unresolved
+        ],
+      ],
+    ]);
+  const args = {
+    kind: 'train',
+    route: 'blue',
+    matchesDirection: trainDirectionMatcher(0),
+    now: NOW,
+  };
+  assert.equal(cancelledRunningNow(args, { healthy: () => true, byRoute }), 1);
+  assert.equal(cancelledRunningNow({ ...args, route: 'red' }, { healthy: () => true, byRoute }), 0);
+  assert.equal(cancelledRunningNow(args, { healthy: () => false, byRoute }), null);
+});

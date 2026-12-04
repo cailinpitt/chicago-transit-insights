@@ -107,6 +107,31 @@ Gap times are still approximate. The flat-speed fallback in particular will be w
 
 This is why the post says "~24 min" with a tilde — it's deliberately approximate.
 
+### CTA-confirmed cancellations
+
+Since 2026-12-04, gap posts can add a line saying how many trips CTA itself
+cancelled. It appears when at least one confirmed cancellation (CTA GTFS-realtime,
+docs/CTA_GTFS_RT.md) in the gap's direction was **scheduled to be running right
+now**:
+
+- **Bus:** "CTA has cancelled 3 Southbound trips that should be running now."
+  Bus Tracker's direction matches the GTFS "South" in `trips.txt`.
+- **Train:** "CTA has cancelled 2 trips toward Forest Park that should be running
+  now." The destination resolves to the GTFS `direction_id` through
+  `trainDirectionId`.
+  - **Loop lines are skipped:** both legs of a round trip share one GTFS
+    direction, so the count could include trips heading the other way.
+
+What it does and doesn't claim:
+
+- It says what CTA cut on that route and direction right now, **not** that the
+  cancelled trips were the ones that should have been in this exact stretch.
+- No "none" phrasing: a single gap is local, so an absence of cancellations
+  explains nothing.
+- **Omitted** unless `observe-cta-rt` polled continuously for the last 10 min
+  (`cancelledRunningNow` in `src/shared/ghostCancellations.js`).
+- It's the last optional line shed under the 300-grapheme limit.
+
 ## Why this approach
 
 The signal we want is "the schedule said one thing, reality is much worse" — and the only ground truth we have is the live spacing of in-service vehicles. By comparing a model-estimated gap to a model-derived headway and gating with a ratio, we catch big deviations without needing a perfect ETA.

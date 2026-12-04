@@ -81,6 +81,7 @@ const {
   buildServiceCutText,
 } = require('../../src/train/serviceCuts');
 const ctaRtStore = require('../../src/shared/ctaRtStore');
+const { cancelledRunningNow } = require('../../src/shared/ghostCancellations');
 const { getRecentTrainPositions, getLineCorridorBbox } = require('../../src/shared/observations');
 const { acquireCooldown } = require('../../src/shared/state');
 const {
@@ -303,7 +304,10 @@ async function handleCandidate(line, direction, candidate, agentGetter, now) {
     const dryCtaAlertOpen = !!(
       ctaCode && hasUnresolvedCtaAlert({ kind: 'train', ctaRouteCode: ctaCode })
     );
-    const text = buildPostText(disruption, { ctaAlertOpen: dryCtaAlertOpen });
+    const text = buildPostText(disruption, {
+      ctaAlertOpen: dryCtaAlertOpen,
+      ...pulseCancellations(line),
+    });
     const alt = buildAltText(disruption);
     const stub = image
       ? writeDryRunAsset(image, `pulse-${line}-${direction}-${now}.jpg`)
@@ -367,7 +371,7 @@ async function handleCandidate(line, direction, candidate, agentGetter, now) {
   // footer reflects reality ("see CTA alert above") instead of always
   // claiming CTA hasn't published one.
   const ctaAlertOpen = !!replyRef;
-  const text = buildPostText(disruption, { ctaAlertOpen });
+  const text = buildPostText(disruption, { ctaAlertOpen, ...pulseCancellations(line) });
   const alt = buildAltText(disruption);
 
   const result = await postWithImage(agent, text, image, alt, replyRef);
@@ -628,6 +632,14 @@ function planSegmentDedup(candidates, postedDirs) {
     plan.push({ action: 'handle', candidate });
   }
   return { seenDirs, plan };
+}
+
+// Line-wide: a cold stretch can span both directions.
+function pulseCancellations(line) {
+  return {
+    cancelledNow: cancelledRunningNow({ kind: 'train', route: line, now: Date.now() }),
+    cancelledLabel: `${LINE_NAMES[line]} Line`,
+  };
 }
 
 // Service-cut heads-up (src/train/serviceCuts.js): record-only. Reads CTA's

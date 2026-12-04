@@ -69,8 +69,22 @@ function graphemeLen(s) {
   return [...s].length;
 }
 
-function buildPostText(d, { ctaAlertOpen = false } = {}) {
+// cancelledNow / cancelledLabel: CTA-confirmed cancellations on the line that
+// should be running now (ghostCancellations.cancelledRunningNow), line-wide
+// because a cold stretch can span both directions. Shown when > 0, on cold
+// posts only (a held cluster is an incident, not missing service).
+function cancelledNowText(n, label) {
+  return n > 0
+    ? `CTA has cancelled ${n} ${label} trip${n === 1 ? '' : 's'} that should be running now.`
+    : null;
+}
+
+function buildPostText(
+  d,
+  { ctaAlertOpen = false, cancelledNow = null, cancelledLabel = 'scheduled' } = {},
+) {
   const { suspendedSegment, alternative, reason, source, evidence } = d;
+  const cancelledText = d.kind === 'held' ? null : cancelledNowText(cancelledNow, cancelledLabel);
   const reasonPhrase = reason ? ` (${reason})` : '';
   // Build the evidence line in two tiers — full and short — so we can
   // gracefully shed the longest parenthetical (and then the second longest)
@@ -84,7 +98,7 @@ function buildPostText(d, { ctaAlertOpen = false } = {}) {
   const minimalEvidence =
     isObserved && evidence ? evidenceLine(evidence, { minimal: true, kind: d.kind }) : null;
 
-  const compose = (evidenceText) => {
+  const compose = (evidenceText, cancelled = cancelledText) => {
     const lines = [titleFor(d)];
     lines.push('', `Between ${suspendedSegment.from} and ${suspendedSegment.to}${reasonPhrase}.`);
     if (alternative?.type === 'shortTurn') {
@@ -93,19 +107,18 @@ function buildPostText(d, { ctaAlertOpen = false } = {}) {
       lines.push(`Shuttle buses running: ${alternative.from} ↔ ${alternative.to}.`);
     }
     if (evidenceText) lines.push('', evidenceText);
+    if (cancelled) lines.push('', cancelled);
     lines.push('', footerFor(source, { ctaAlertOpen }));
     return lines.join('\n');
   };
 
-  let text = compose(fullEvidence);
-  if (graphemeLen(text) <= POST_GRAPHEME_LIMIT) return text;
-  text = compose(shortEvidence);
-  if (graphemeLen(text) <= POST_GRAPHEME_LIMIT) return text;
-  text = compose(minimalEvidence);
-  if (graphemeLen(text) <= POST_GRAPHEME_LIMIT) return text;
-  // Last resort: drop evidence entirely. Title + segment + footer is the
-  // bare minimum that still communicates the alert.
-  return compose(null);
+  for (const evidenceText of [fullEvidence, shortEvidence, minimalEvidence, null]) {
+    const text = compose(evidenceText);
+    if (graphemeLen(text) <= POST_GRAPHEME_LIMIT) return text;
+  }
+  // Last resort: drop evidence and the cancellation line. Title + segment +
+  // footer is the bare minimum that still communicates the alert.
+  return compose(null, null);
 }
 
 function evidenceLine(e, { compact = false, minimal = false, kind = 'cold' } = {}) {
@@ -222,7 +235,7 @@ function buildClearCardTitle(d) {
 
 function buildBusPostText(
   { route, name, lookbackMin, minHeadwayMin },
-  { ctaAlertOpen = false } = {},
+  { ctaAlertOpen = false, cancelledNow = null } = {},
 ) {
   const header = `🚌⚠️ #${route} ${name} service appears suspended`;
   const headwayClause =
@@ -231,6 +244,9 @@ function buildBusPostText(
   const footer = ctaAlertOpen
     ? 'Inferred from live bus positions. (See CTA alert in this thread.)'
     : 'Inferred from live bus positions; no relevant CTA alert at this time.';
+  const cancelled = cancelledNowText(cancelledNow, `#${route}`);
+  const withCancelled = cancelled ? `${header}\n\n${evidence}\n\n${cancelled}\n\n${footer}` : null;
+  if (withCancelled && graphemeLen(withCancelled) <= POST_GRAPHEME_LIMIT) return withCancelled;
   return `${header}\n\n${evidence}\n\n${footer}`;
 }
 
