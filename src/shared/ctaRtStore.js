@@ -350,14 +350,20 @@ const SERVICE_CUT_CLOSE_MS = 6 * 60 * 1000;
 // Fold one detector run into service_cuts. `cuts`: [{ line, directionId,
 // towards, cancelled, scheduled, share, cancelledTripIds, text }]. Extends the
 // open episode for the same line/direction (keeping the peak share's text and
-// the union of cancelled trips), opens a new one otherwise, and closes open
-// episodes that haven't matched for SERVICE_CUT_CLOSE_MS. Returns the ids of
-// episodes opened this run.
+// the union of cancelled trips), reopens today's closed one if it shares a
+// cancelled trip (a share hovering at the threshold flickers as the window
+// slides), opens a new one otherwise, and closes open episodes that haven't
+// matched for SERVICE_CUT_CLOSE_MS. Returns the ids of episodes opened this run.
 function recordServiceCuts({ kind, serviceDate, cuts, now = Date.now() }, { db = getDb() } = {}) {
   const findOpen = db.prepare(
     `SELECT * FROM service_cuts WHERE kind = ? AND line = ? AND direction_id IS ?
-     AND closed_ts IS NULL ORDER BY id DESC LIMIT 1`,
+     AND service_date = ? AND closed_ts IS NULL ORDER BY id DESC LIMIT 1`,
   );
+  const findClosed = db.prepare(
+    `SELECT * FROM service_cuts WHERE kind = ? AND line = ? AND direction_id IS ?
+     AND service_date = ? AND closed_ts IS NOT NULL ORDER BY id DESC LIMIT 1`,
+  );
+  const reopen = db.prepare('UPDATE service_cuts SET closed_ts = NULL WHERE id = ?');
   const insert = db.prepare(`
     INSERT INTO service_cuts (kind, line, direction_id, towards, service_date, opened_ts, last_ts,
       peak_cancelled, peak_scheduled, peak_share, cancelled_trip_ids, text)
@@ -369,8 +375,21 @@ function recordServiceCuts({ kind, serviceDate, cuts, now = Date.now() }, { db =
   `);
   const opened = [];
   db.transaction(() => {
+    db.prepare(
+      'UPDATE service_cuts SET closed_ts = last_ts WHERE kind = ? AND closed_ts IS NULL AND last_ts < ?',
+    ).run(kind, now - SERVICE_CUT_CLOSE_MS);
     for (const c of cuts) {
-      const open = findOpen.get(kind, c.line, c.directionId ?? null);
+      let open = findOpen.get(kind, c.line, c.directionId ?? null, serviceDate);
+      if (!open) {
+        const prev = findClosed.get(kind, c.line, c.directionId ?? null, serviceDate);
+        if (
+          prev &&
+          JSON.parse(prev.cancelled_trip_ids).some((id) => c.cancelledTripIds.includes(id))
+        ) {
+          reopen.run(prev.id);
+          open = prev;
+        }
+      }
       if (!open) {
         const r = insert.run(
           kind,
@@ -401,9 +420,6 @@ function recordServiceCuts({ kind, serviceDate, cuts, now = Date.now() }, { db =
         open.id,
       );
     }
-    db.prepare(
-      'UPDATE service_cuts SET closed_ts = last_ts WHERE kind = ? AND closed_ts IS NULL AND last_ts < ?',
-    ).run(kind, now - SERVICE_CUT_CLOSE_MS);
   })();
   return opened;
 }

@@ -122,7 +122,7 @@ test('activeServiceDates: weekday flags, date range, and calendar_dates override
   ]);
 });
 
-test('recordServiceCuts: opens, extends at peak, closes after going quiet', () => {
+test('recordServiceCuts: opens, extends at peak, closes after going quiet, merges flicker', () => {
   const dir = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'ctabot-servicecuts-'));
   process.env.HISTORY_DB_PATH = Path.join(dir, 'history.sqlite');
   const mods = ['../../src/shared/history', '../../src/shared/ctaRtStore'];
@@ -166,6 +166,19 @@ test('recordServiceCuts: opens, extends at peak, closes after going quiet', () =
     recordServiceCuts({ ...base, cuts: [], now: NOW + 240000 + SERVICE_CUT_CLOSE_MS + 1 });
     row = history.getDb().prepare('SELECT * FROM service_cuts').get();
     assert.equal(row.closed_ts, NOW + 240000);
+    // Back over the threshold with a trip already in the episode: same episode.
+    const flicker = NOW + 240000 + SERVICE_CUT_CLOSE_MS + 120000;
+    assert.equal(
+      recordServiceCuts({ ...base, cuts: [cut(3, 10, ['e', 'f', 'g'], 'flicker')], now: flicker })
+        .length,
+      0,
+    );
+    row = history.getDb().prepare('SELECT * FROM service_cuts').get();
+    assert.equal(row.closed_ts, null);
+    assert.equal(row.last_ts, flicker);
+    assert.equal(JSON.parse(row.cancelled_trip_ids).length, 7);
+    recordServiceCuts({ ...base, cuts: [], now: flicker + SERVICE_CUT_CLOSE_MS + 1 });
+    // No trips in common: a new episode.
     const reopened = recordServiceCuts({
       ...base,
       cuts: [cut(3, 10, ['x', 'y', 'z'], 'again')],
@@ -173,6 +186,14 @@ test('recordServiceCuts: opens, extends at peak, closes after going quiet', () =
     });
     assert.equal(reopened.length, 1);
     assert.equal(history.getDb().prepare('SELECT COUNT(*) FROM service_cuts').pluck().get(), 2);
+    // Shared trips on another service date don't merge.
+    const nextDay = recordServiceCuts({
+      ...base,
+      serviceDate: '20261205',
+      cuts: [cut(3, 10, ['x', 'y', 'z'], 'tomorrow')],
+      now: NOW + 86400000,
+    });
+    assert.equal(nextDay.length, 1);
   } finally {
     history.getDb().close();
     delete process.env.HISTORY_DB_PATH;
