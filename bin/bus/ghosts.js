@@ -53,7 +53,9 @@ function formatLine(event) {
     headway: event.headway,
   });
   const head = `🚌 ${title} ${dir} · ${missingShown} of ${expectedShown} missing (${pct}%)`;
-  return [head, headwayPhrase, cancellationPhrase(event.cancellations)].filter(Boolean).join(' · ');
+  return [head, headwayPhrase, cancellationPhrase(event.cancellations, missingShown)]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function buildPostThread(events) {

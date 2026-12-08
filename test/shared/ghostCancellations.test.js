@@ -88,9 +88,15 @@ test('loadGhostCancellations returns null unless the feed was watched all window
 
 test('cancellationPhrase', () => {
   assert.equal(cancellationPhrase(null), null);
-  assert.equal(cancellationPhrase({ trips: 0 }), 'no cancellations from CTA');
-  assert.equal(cancellationPhrase({ trips: 1 }), 'CTA cancelled 1 trip');
-  assert.equal(cancellationPhrase({ trips: 3 }), 'CTA cancelled 3 trips');
+  assert.equal(cancellationPhrase({ trips: 0, equivalent: 0 }, 4), 'none cancelled by CTA');
+  // Brown, Dec 7 18:08: 8 trips touched the hour, 4.6 trains' worth, 4 missing.
+  assert.equal(cancellationPhrase({ trips: 8, equivalent: 4.6 }, 4), 'all 4 cancelled by CTA');
+  assert.equal(
+    cancellationPhrase({ trips: 3, equivalent: 1.6 }, 4),
+    '2 cancelled by CTA, 2 unannounced',
+  );
+  assert.equal(cancellationPhrase({ trips: 1, equivalent: 0.3 }, 3), 'none cancelled by CTA');
+  assert.equal(cancellationPhrase({ trips: 2, equivalent: 1.2 }, 1), 'cancelled by CTA');
 });
 
 test('ghost post lines carry the cancellation suffix (bus + train)', () => {
@@ -102,7 +108,7 @@ test('ghost post lines carry the cancellation suffix (bus + train)', () => {
     headway: 10,
     cancellations: { trips: 2, equivalent: 1.6 },
   });
-  assert.match(bus, /· CTA cancelled 2 trips$/);
+  assert.match(bus, /3 of 7 missing .* · 2 cancelled by CTA, 1 unannounced$/);
   const train = require('../../bin/train/ghosts').formatLine({
     line: 'blue',
     destination: 'Forest Park',
@@ -113,7 +119,7 @@ test('ghost post lines carry the cancellation suffix (bus + train)', () => {
   });
   assert.match(
     train,
-    /^🟦 Blue Line → Forest Park · 3 of 11 missing \(27%\) · .* · no cancellations from CTA$/,
+    /^🟦 Blue Line → Forest Park · 3 of 11 missing \(27%\) · .* · none cancelled by CTA$/,
   );
   const unknown = require('../../bin/train/ghosts').formatLine({
     line: 'blue',

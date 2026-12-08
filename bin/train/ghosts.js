@@ -47,7 +47,9 @@ function formatLine(event) {
     headway: event.headway,
   });
   const head = `${emoji} ${lineName} Line${dest} · ${missingShown} of ${expectedShown} missing (${pct}%)`;
-  return [head, headwayPhrase, cancellationPhrase(event.cancellations)].filter(Boolean).join(' · ');
+  return [head, headwayPhrase, cancellationPhrase(event.cancellations, missingShown)]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 // Cancellations for a ghost group: line-wide for loop lines (no destination),

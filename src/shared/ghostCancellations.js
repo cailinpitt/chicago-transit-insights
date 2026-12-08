@@ -75,11 +75,17 @@ function summarizeFor(ctx, route, matchesDirection) {
   return matchCancellations(ctx.byRoute.get(String(route)), ctx.win, matchesDirection);
 }
 
-// Suffix for a ghost post line; null leaves the line unchanged.
-function cancellationPhrase(summary) {
+// Suffix for a ghost post line; null leaves the line unchanged. Splits the
+// missing count into cancelled vs unannounced using the cancellations'
+// vehicles-in-service equivalent (same unit as "missing"), not a raw trip
+// count: a trip that only touched the hour's edge would otherwise count whole.
+function cancellationPhrase(summary, missingShown) {
   if (!summary) return null;
-  if (summary.trips === 0) return 'no cancellations from CTA';
-  return `CTA cancelled ${summary.trips} trip${summary.trips === 1 ? '' : 's'}`;
+  const cancelled = Math.min(Math.round(summary.equivalent || 0), missingShown);
+  if (summary.trips === 0 || cancelled === 0) return 'none cancelled by CTA';
+  if (cancelled === missingShown)
+    return missingShown === 1 ? 'cancelled by CTA' : `all ${missingShown} cancelled by CTA`;
+  return `${cancelled} cancelled by CTA, ${missingShown - cancelled} unannounced`;
 }
 
 // How many confirmed cancellations on `route` in the matched direction were

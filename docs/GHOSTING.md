@@ -121,14 +121,21 @@ If no events clear the gates, the bot stays silent. Silence is the correct answe
 ### CTA-confirmed cancellations (display + evidence only)
 
 Since 2026-12-04, CTA's GTFS-realtime feed flags cancelled trips, trains included
-(docs/CTA_GTFS_RT.md). Each ghost line now says how many of the trips scheduled to
-be running during the past hour, in that route/direction, CTA itself cancelled:
+(docs/CTA_GTFS_RT.md). Each ghost line now splits the missing count into how many
+CTA itself cancelled and how many it didn't announce, in that route/direction over
+the past hour:
 
-> 🟦 Blue Line → Forest Park · 3 of 11 missing (27%) · every ~11 min instead of ~8 · CTA cancelled 2 trips
+> 🟦 Blue Line → Forest Park · 3 of 11 missing (27%) · every ~11 min instead of ~8 · 2 cancelled by CTA, 1 unannounced
 
-or `no cancellations from CTA` when none were. That second case is an
+Other forms: `all 4 cancelled by CTA` and `none cancelled by CTA`. "None" is an
 **unannounced** shortfall: the trips were scheduled, CTA didn't cancel them, and
 they still didn't run.
+
+The cancelled figure is the cancelled trips' vehicles-in-service equivalent over
+the hour (`cancelledActiveEquivalent`), the same unit as "missing", rounded and
+capped at the missing count. A raw trip count would mislead: a trip that only
+overlapped the hour's edge counts whole, so a post once read "4 of 15 missing ·
+CTA cancelled 8 trips" when those 8 trips were 4.6 trains' worth.
 
 How a group is matched (`src/shared/ghostCancellations.js`):
 
