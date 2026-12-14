@@ -179,9 +179,11 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
     on-time share as a trend.
   - **Exposed:** Grafana only (`train_on_time_share_today` and friends,
     docs/MONITORING.md). Recaps and the site wait on a week or two of data.
-- **Weekly/monthly recaps** (bus + train): a third post in the recap thread,
+- **Weekly/monthly recaps** (bus + train): the last reply in the recap thread,
   after the gap-chart reply, gives trips CTA cancelled as a share of trips
-  scheduled (`src/shared/cancellationRecap.js`).
+  scheduled (`src/shared/cancellationRecap.js`). The overall rate, its change
+  vs the prior window, and the per-route rate also appear on the root summary
+  scorecard (`src/shared/recapSummary.js`).
   - **Days counted:** the window's service dates (weekly = the prior
     Sunday–Saturday) with at least `FULL_COVERAGE` (95%) feed coverage. "Based
     on N of M days fully tracked" when some fall short; no reply when none

@@ -2,53 +2,47 @@ const WINDOW_LABELS = { week: 'this week', month: 'this month' };
 const OBSERVED_FOOTER = 'Only what the bot observed; real totals may be higher.';
 
 function titleFor(mode, window, windowLabel) {
-  const emoji = mode === 'bus' ? '🚌' : '🚆';
   const label = windowLabel || WINDOW_LABELS[window] || window;
-  const noun = mode === 'bus' ? 'bus' : 'train';
-  return `${emoji} Chronic ${noun} bunching spots, ${label}`;
+  return `📍 Where ${mode === 'bus' ? 'buses' : 'trains'} bunched, ${label}`;
 }
 
 function pluralize(n, singular, plural) {
   return `${n} ${n === 1 ? singular : plural}`;
 }
 
-function locNouns(mode) {
-  return mode === 'bus' ? ['stop', 'stops'] : ['station', 'stations'];
-}
-
-function buildPostText({ mode, window, windowLabel, points, totalIncidents }) {
+// Train ranks stations; bus ranks routes (a week of bus bunching is mostly one
+// per stop, so stops don't rank meaningfully). `top`: [{ label, count, detail? }].
+function buildBunchingReplyText({ mode, window, windowLabel, total, placeCount, top }) {
   const lines = [titleFor(mode, window, windowLabel)];
-  if (totalIncidents === 0) {
-    lines.push('', 'No chronic bunching recorded.');
+  if (total === 0) {
+    lines.push('', 'No bunching recorded.');
     return lines.join('\n');
   }
-  const [locSing, locPlur] = locNouns(mode);
-  const bunches = pluralize(totalIncidents, 'bunch', 'bunches');
-  const locs = pluralize(points.length, locSing, locPlur);
-  lines.push('', `${bunches} observed near ${locs}:`);
-  for (const p of points.slice(0, 3)) {
-    lines.push(`· ${formatBullet(p)}`);
-  }
+  const places =
+    mode === 'bus'
+      ? `on ${pluralize(placeCount, 'route', 'routes')}`
+      : `at ${pluralize(placeCount, 'station', 'stations')}`;
+  lines.push('', `${pluralize(total, 'bunch', 'bunches')} ${places}. Most:`);
+  for (const t of top.slice(0, 3)) lines.push(`· ${formatBullet(t)}`);
   lines.push('', OBSERVED_FOOTER);
   return lines.join('\n');
 }
 
-function formatBullet(p) {
-  return p.routesLabel ? `${p.label} — ${p.routesLabel} (${p.count})` : `${p.label} (${p.count})`;
+function formatBullet(t) {
+  return t.detail ? `${t.label} — ${t.detail} (${t.count})` : `${t.label} (${t.count})`;
 }
 
-function buildAltText({ mode, window, windowLabel, points, totalIncidents }) {
-  const subject = mode === 'bus' ? 'buses' : 'trains';
+function buildBunchingReplyAlt({ mode, window, windowLabel, total, placeCount, top }) {
   const label = windowLabel || WINDOW_LABELS[window] || window;
   const inPhrase = windowLabel ? `from ${label}` : label;
-  if (totalIncidents === 0) {
-    return `Map of Chicago with no points plotted — no chronic ${subject} bunching was recorded ${inPhrase}.`;
+  if (total === 0) {
+    return `Map of Chicago with nothing plotted: no ${mode} bunching was recorded ${inPhrase}.`;
   }
-  const [locSing, locPlur] = locNouns(mode);
-  const bunches = pluralize(totalIncidents, 'bunch', 'bunches');
-  const locs = pluralize(points.length, locSing, locPlur);
-  const top = points.slice(0, 3).map(formatBullet).join(', ');
-  return `Heatmap of Chicago showing where ${subject} bunched ${inPhrase}: ${bunches} near ${locs}, with red circles sized by frequency. Top spots: ${top}.`;
+  const list = top.map(formatBullet).join(', ');
+  if (mode === 'bus') {
+    return `Map of Chicago showing where buses bunched ${inPhrase}: ${pluralize(total, 'bunch', 'bunches')} on ${pluralize(placeCount, 'route', 'routes')}, one amber dot per stop sized by count. The most-bunched routes are drawn and ranked beside the map: ${list}.`;
+  }
+  return `Map of the CTA train network showing where trains bunched ${inPhrase}: ${pluralize(total, 'bunch', 'bunches')} at ${pluralize(placeCount, 'station', 'stations')}, one white dot per station sized by count. Top stations, numbered on the map and ranked beside it: ${list}.`;
 }
 
 function buildGapReplyText({
@@ -92,8 +86,8 @@ function buildGapReplyAlt({ mode, window, windowLabel, entries, totalGaps, forma
 }
 
 module.exports = {
-  buildPostText,
-  buildAltText,
+  buildBunchingReplyText,
+  buildBunchingReplyAlt,
   buildGapReplyText,
   buildGapReplyAlt,
   titleFor,

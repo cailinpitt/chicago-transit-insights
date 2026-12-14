@@ -1,286 +1,272 @@
 const sharp = require('sharp');
-const { encode } = require('../shared/polyline');
 const { fitZoom, project } = require('../shared/projection');
-const { STYLE, WIDTH, HEIGHT, requireMapboxToken, fetchMapboxStatic } = require('./common');
+const {
+  STYLE,
+  requireMapboxToken,
+  fetchMapboxStatic,
+  xmlEscape,
+  measureTextWidth,
+  fitText,
+  bboxOf,
+  paddedBbox,
+} = require('./common');
 
-// Sized to contain the full CTA rail system so it sits centered in the
-// frame: Linden (Purple, ~42.073) and Dempster-Skokie (Yellow, ~42.038)
-// at the north, 95th/Dan Ryan (~41.722) at the south, Forest Park
-// (~41.875, -87.817) and O'Hare (~41.978, -87.904) at the west, and the
-// lakefront at the east. Earlier bbox stopped at 42.03, which clipped
-// the Yellow and Purple termini at the top of the image.
-const CHICAGO_BBOX = {
-  minLat: 41.69,
-  maxLat: 42.1,
-  minLon: -87.92,
-  maxLon: -87.52,
-};
+// Square — Bluesky crops non-square images in the feed. Palette matches
+// gapChart.js so the recap thread reads as one set.
+const SIZE = 1200;
+const HEADER_H = 150;
+const MAP_W = 760;
+const MAP_H = SIZE - HEADER_H;
+const PANEL_X = MAP_W;
+const PANEL_W = SIZE - MAP_W;
+const PANEL_PAD = 32;
 
-// Wider than the Loop proper (Wabash↔Wells, Lake↔Van Buren) — bus bunching
-// hotspots cluster heavily in River North and the West Loop, both just
-// outside the strict CTA Loop. Train heatmap also benefits from the wider
-// view since five lines feed in from beyond the Loop rectangle.
-const LOOP_BBOX = {
-  minLat: 41.867, // Roosevelt Rd
-  maxLat: 41.9, // Chicago Ave
-  minLon: -87.658, // Halsted (West Loop)
-  maxLon: -87.617, // Lake Shore Dr
-};
-const LOOP_INSET_SIZE = 400;
-const LOOP_INSET_MARGIN = 20;
+const BG = '#1a1a1d';
+const TEXT = '#f5f5f7';
+const SUBTEXT = '#9a9aa2';
+const FONT = 'Inter, Helvetica, Arial, sans-serif';
 
-const CIRCLE_COLOR = '#ff2a6d';
-const CIRCLE_STROKE = '#fff';
-// Log scaling so 10 incidents → ~3× a 1-incident spot, not 10×.
-function radiusForCount(count) {
-  return Math.round(12 + 14 * Math.log2(count + 1));
+// Neutral for trains so markers never read as a line color; amber for buses.
+const MARKER_COLOR = { train: '#ffffff', bus: '#ffb020' };
+const BADGE_R = 16;
+const ROW_H = 96;
+
+function markerRadius(kind, count) {
+  // Area ∝ count, so a 9 reads as 3× a 1, not 9×.
+  return kind === 'bus' ? 3 + 2.5 * Math.sqrt(count) : 4 + 4.5 * Math.sqrt(count);
 }
 
-// Greedy pixel-distance merge: stop names that are geographically close (a
-// few intersections apart) project to overlapping circles at citywide zoom,
-// hiding smaller bubbles behind big ones. Merge any pair whose centers are
-// closer than the larger of the two radii — keep merging until stable.
-function clusterByPixels(points, centerLat, centerLon, zoom, width, height, radiusFn) {
-  const items = points.map((p) => {
-    const { x, y } = project(p.lat, p.lon, centerLat, centerLon, zoom, width, height);
-    return {
-      x,
-      y,
-      count: p.count,
-      r: radiusFn(p.count),
-      // Optional group tag — when set, clustering refuses merges across
-      // groups so an inset-bbox bubble doesn't absorb non-inset stations.
-      group: p.group,
-      // Keep the dominant label so the alt text from the post still maps to a
-      // recognizable intersection.
-      labels: [{ label: p.label, count: p.count }],
-    };
-  });
+function frameFor({ kind, points, trainLines }) {
+  const coords =
+    kind === 'train' && trainLines
+      ? Object.values(trainLines).flat(2)
+      : points.map((p) => [p.lat, p.lon]);
+  const bbox = paddedBbox(bboxOf(coords), 0.04, 0.08);
+  const centerLat = (bbox.minLat + bbox.maxLat) / 2;
+  const centerLon = (bbox.minLon + bbox.maxLon) / 2;
+  const zoom = Math.min(13, fitZoom(bbox, MAP_W, MAP_H, 30));
+  const proj = (lat, lon) => {
+    const { x, y } = project(lat, lon, centerLat, centerLon, zoom, MAP_W, MAP_H);
+    return { x, y: y + HEADER_H };
+  };
+  return { centerLat, centerLon, zoom, proj };
+}
 
-  let merged = true;
-  while (merged) {
-    merged = false;
-    outer: for (let i = 0; i < items.length; i++) {
+function pathD(coords, proj) {
+  return coords
+    .map(([lat, lon], i) => {
+      const { x, y } = proj(lat, lon);
+      return `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join('');
+}
+
+// Push overlapping rank badges apart so every number stays readable; the
+// leader line back to the true spot is drawn when a badge moved.
+function placeBadges(anchors, minX, maxX, minY, maxY) {
+  const items = anchors.map((a) => ({ ...a, bx: a.x, by: a.y }));
+  const minDist = BADGE_R * 2 + 4;
+  for (let iter = 0; iter < 200; iter++) {
+    let moved = false;
+    for (let i = 0; i < items.length; i++) {
       for (let j = i + 1; j < items.length; j++) {
         const a = items[i];
         const b = items[j];
-        if (a.group && b.group && a.group !== b.group) continue;
-        const dx = a.x - b.x;
-        const dy = a.y - b.y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist < (a.r + b.r) * 0.5) {
-          const newCount = a.count + b.count;
-          // Weighted centroid keeps the merged bubble visually anchored on
-          // the heavier of the two stops.
-          const wx = (a.x * a.count + b.x * b.count) / newCount;
-          const wy = (a.y * a.count + b.y * b.count) / newCount;
-          a.x = wx;
-          a.y = wy;
-          a.count = newCount;
-          a.r = radiusFn(newCount);
-          a.labels = [...a.labels, ...b.labels].sort((x, y) => y.count - x.count);
-          items.splice(j, 1);
-          merged = true;
-          break outer;
+        let dx = b.bx - a.bx;
+        let dy = b.by - a.by;
+        let d = Math.hypot(dx, dy);
+        if (d >= minDist) continue;
+        if (d < 0.01) {
+          dx = 1;
+          dy = 0.5;
+          d = Math.hypot(dx, dy);
         }
+        const push = (minDist - d) / 2;
+        const ux = dx / d;
+        const uy = dy / d;
+        // The higher-ranked badge stays closer to its true position.
+        a.bx -= ux * push * 0.5;
+        a.by -= uy * push * 0.5;
+        b.bx += ux * push * 1.5;
+        b.by += uy * push * 1.5;
+        moved = true;
       }
     }
+    for (const it of items) {
+      it.bx = Math.min(maxX - BADGE_R, Math.max(minX + BADGE_R, it.bx));
+      it.by = Math.min(maxY - BADGE_R, Math.max(minY + BADGE_R, it.by));
+    }
+    if (!moved) break;
   }
   return items;
 }
 
-function renderClusters(clusters) {
-  const sorted = [...clusters].sort((a, b) => a.count - b.count);
-  return sorted.map((c) => {
-    const fontSize = Math.max(12, Math.round(c.r * 0.9));
+// Fixed for up to 3 characters so stacked panel rows line up.
+const shieldWidth = (label) => Math.max(56, 14 + label.length * 13);
+
+function badgeSvg(kind, x, y, label) {
+  if (kind === 'bus') {
+    const w = shieldWidth(label);
     return [
-      `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${c.r}" fill="${CIRCLE_COLOR}" fill-opacity="0.55" stroke="${CIRCLE_STROKE}" stroke-width="2"/>`,
-      `<text x="${c.x.toFixed(1)}" y="${(c.y + fontSize / 3).toFixed(1)}" fill="#fff" text-anchor="middle" font-family="Inter, Helvetica, Arial, sans-serif" font-size="${fontSize}" font-weight="700" stroke="#000" stroke-width="2" paint-order="stroke">${c.count}</text>`,
+      `<rect x="${(x - w / 2).toFixed(1)}" y="${(y - BADGE_R).toFixed(1)}" width="${w}" height="${BADGE_R * 2}" rx="6" fill="#fff" stroke="${BG}" stroke-width="2"/>`,
+      `<text x="${x.toFixed(1)}" y="${(y + 7).toFixed(1)}" fill="${BG}" text-anchor="middle" font-family="${FONT}" font-size="20" font-weight="800">${xmlEscape(label)}</text>`,
     ].join('');
-  });
-}
-
-function legendSamples(maxCount) {
-  if (maxCount <= 1) return [1];
-  if (maxCount <= 5) return [1, maxCount];
-  const mid = Math.max(3, Math.round(maxCount / 3));
-  return [1, mid, maxCount];
-}
-
-// Sample-dot legend so the image is self-explanatory: counts are events per
-// hotspot, sized log-proportionally. Returns { svg, width } so the caller can
-// anchor it without overflowing the map. Samples include the largest cluster
-// on this map so a "42" hotspot doesn't render bigger than any legend dot.
-function buildLegend(maxCount) {
-  const samples = legendSamples(maxCount);
-  // Scaled-down radii — a 1:1 with map circles makes the legend dwarf small
-  // hotspots; halving still preserves the relative scale.
-  const legendR = (count) => Math.round(6 + 8 * Math.log2(count + 1));
-  const radii = samples.map(legendR);
-  const maxR = Math.max(...radii);
-  const padX = 14;
-  const padY = 12;
-  const gap = 16;
-  const titleH = 22;
-  const innerW = radii.reduce((a, r) => a + 2 * r, 0) + gap * (samples.length - 1);
-  const width = innerW + padX * 2;
-  const height = titleH + padY + 2 * maxR + padY;
-  const cy = titleH + padY + maxR;
-
-  let cx = padX;
-  const dots = [];
-  for (let i = 0; i < samples.length; i++) {
-    const r = radii[i];
-    const dotCx = cx + r;
-    dots.push(
-      `<circle cx="${dotCx}" cy="${cy}" r="${r}" fill="${CIRCLE_COLOR}" fill-opacity="0.55" stroke="${CIRCLE_STROKE}" stroke-width="2"/>`,
-      `<text x="${dotCx}" y="${cy + 5}" fill="#fff" text-anchor="middle" font-family="Inter, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" stroke="#000" stroke-width="2" paint-order="stroke">${samples[i]}</text>`,
-    );
-    cx += 2 * r + gap;
   }
-
-  const svg = `
-    <rect x="0" y="0" width="${width}" height="${height}" rx="6" fill="#000" fill-opacity="0.7" stroke="#fff" stroke-width="1"/>
-    <text x="${width / 2}" y="${padY + 14}" fill="#fff" text-anchor="middle" font-family="Inter, Helvetica, Arial, sans-serif" font-size="13" font-weight="600">Events per hotspot</text>
-    ${dots.join('\n')}`;
-  return { svg, width, height };
+  return [
+    `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${BADGE_R}" fill="${BG}" stroke="#fff" stroke-width="2.5"/>`,
+    `<text x="${x.toFixed(1)}" y="${(y + 7).toFixed(1)}" fill="#fff" text-anchor="middle" font-family="${FONT}" font-size="19" font-weight="800">${xmlEscape(label)}</text>`,
+  ].join('');
 }
 
-async function renderLoopInset({ points, kind, trainLines, lineColors }) {
-  const inBbox = (lat, lon) =>
-    lat >= LOOP_BBOX.minLat &&
-    lat <= LOOP_BBOX.maxLat &&
-    lon >= LOOP_BBOX.minLon &&
-    lon <= LOOP_BBOX.maxLon;
-  const loopPoints = points.filter((p) => inBbox(p.lat, p.lon));
-
-  const overlays = [];
-  if (kind === 'train' && trainLines && lineColors) {
-    // Concentric rings so all five Loop-sharing lines stay visible.
-    const RING_ORDER = ['brn', 'g', 'org', 'p', 'pink'];
-    const ringIdx = Object.fromEntries(RING_ORDER.map((l, i) => [l, i]));
-    const entries = Object.entries(trainLines).sort(
-      ([a], [b]) => (ringIdx[a] ?? -1) - (ringIdx[b] ?? -1),
+async function renderPanel({ kind, ranked, panelTitle, footnote, keyMax }) {
+  const x0 = PANEL_X + PANEL_PAD;
+  const innerW = PANEL_W - PANEL_PAD * 2;
+  const parts = [
+    `<text x="${x0}" y="${HEADER_H + 44}" fill="${SUBTEXT}" font-family="${FONT}" font-size="20" font-weight="700" letter-spacing="1.5">${xmlEscape(panelTitle.toUpperCase())}</text>`,
+  ];
+  const maxCount = Math.max(1, ...ranked.map((r) => r.count));
+  const textX = x0 + (kind === 'bus' ? 72 : 48);
+  const countW = 56;
+  for (let i = 0; i < ranked.length; i++) {
+    const r = ranked[i];
+    const top = HEADER_H + 72 + i * ROW_H;
+    const cy = top + 26;
+    parts.push(badgeSvg(kind, x0 + (kind === 'bus' ? 30 : BADGE_R), cy, r.badge));
+    const name = await fitText(r.label, innerW - (textX - x0) - countW, 26, 18);
+    parts.push(
+      `<text x="${textX}" y="${cy + 9}" fill="${TEXT}" font-family="${FONT}" font-size="${name.size}" font-weight="700">${xmlEscape(name.text)}</text>`,
+      `<text x="${x0 + innerW}" y="${cy + 10}" fill="${TEXT}" text-anchor="end" font-family="${FONT}" font-size="30" font-weight="800">${r.count}</text>`,
     );
-    for (const [line, segments] of entries) {
-      const color = lineColors[line] || 'ffffff';
-      const width = line in ringIdx ? 4 + (RING_ORDER.length - 1 - ringIdx[line]) * 2 : 4;
-      for (const pts of segments) {
-        if (!pts || pts.length < 2) continue;
-        overlays.push(`path-${width}+${color}-0.85(${encodeURIComponent(encode(pts))})`);
+    let dx = textX;
+    for (const d of r.detail || []) {
+      if (d.color) {
+        parts.push(
+          `<circle cx="${dx + 7}" cy="${cy + 37}" r="7" fill="${d.color}" stroke="#fff" stroke-opacity="0.35" stroke-width="1"/>`,
+        );
+        dx += 20;
       }
+      const detail = await fitText(d.text, x0 + innerW - dx, 18, 15, { bold: false });
+      parts.push(
+        `<text x="${dx}" y="${cy + 43}" fill="${SUBTEXT}" font-family="${FONT}" font-size="${detail.size}" font-weight="500">${xmlEscape(detail.text)}</text>`,
+      );
+      dx += (await measureTextWidth(detail.text, detail.size)) + 14;
     }
+    const barW = Math.max(6, (r.count / maxCount) * (innerW - (textX - x0)));
+    parts.push(
+      `<rect x="${textX}" y="${cy + 54}" width="${barW.toFixed(1)}" height="6" rx="3" fill="${MARKER_COLOR[kind]}" fill-opacity="0.85"/>`,
+    );
   }
 
-  const centerLat = (LOOP_BBOX.minLat + LOOP_BBOX.maxLat) / 2;
-  const centerLon = (LOOP_BBOX.minLon + LOOP_BBOX.maxLon) / 2;
-  // Use whatever fitZoom gives us, only capped from above. Earlier code
-  // forced a min of 13 and floored the zoom — both pushed the projection
-  // tighter than the bbox, so south-edge Loop stations (Roosevelt etc.)
-  // and north-edge stations (Chicago Red) projected off the 400×400
-  // canvas. Their clusters then dropped silently and the inset's visible
-  // total ran short of the main map's downtown bubble. fitZoom already
-  // includes margin; trust it.
-  const rawZoom = fitZoom(LOOP_BBOX, LOOP_INSET_SIZE, LOOP_INSET_SIZE, 20);
-  const zoom = Math.min(17, rawZoom);
+  // Size key: the smallest and largest marker actually on the map.
+  const keyY = SIZE - 110;
+  const keyCounts = [...new Set([1, keyMax])];
+  let kx = x0;
+  const keyParts = [];
+  for (const c of keyCounts) {
+    const rad = markerRadius(kind, c);
+    keyParts.push(
+      `<circle cx="${kx + rad}" cy="${keyY}" r="${rad}" fill="${MARKER_COLOR[kind]}" fill-opacity="0.8" stroke="${BG}" stroke-width="2"/>`,
+      `<text x="${kx + rad * 2 + 8}" y="${keyY + 6}" fill="${SUBTEXT}" font-family="${FONT}" font-size="18">${c}</text>`,
+    );
+    kx += rad * 2 + 8 + (await measureTextWidth(String(c), 18)) + 20;
+  }
+  parts.push(
+    ...keyParts,
+    `<text x="${kx}" y="${keyY + 6}" fill="${SUBTEXT}" font-family="${FONT}" font-size="18">bunches at a ${kind === 'bus' ? 'stop' : 'station'}</text>`,
+  );
+  if (footnote) {
+    parts.push(
+      `<text x="${x0}" y="${SIZE - 56}" fill="${SUBTEXT}" font-family="${FONT}" font-size="18">${xmlEscape(footnote)}</text>`,
+    );
+  }
+  return parts.join('\n');
+}
+
+/**
+ * points: every bunching location { lat, lon, count }.
+ * ranked: panel rows { badge, label, count, detail?: [{ text, color? }] } plus
+ *   either lat/lon (marker at a spot) or path [[lat, lon], …] (a bus route).
+ */
+async function renderHeatmap({
+  kind,
+  points,
+  ranked,
+  title,
+  subtitle,
+  panelTitle,
+  footnote = null,
+  trainLines = null,
+  lineColors = null,
+}) {
+  const { centerLat, centerLon, zoom, proj } = frameFor({ kind, points, trainLines });
 
   const token = requireMapboxToken();
-  const overlayPart = overlays.length ? `${overlays.join(',')}/` : '';
-  const url = `https://api.mapbox.com/styles/v1/${STYLE}/static/${overlayPart}${centerLon.toFixed(5)},${centerLat.toFixed(5)},${zoom.toFixed(2)}/${LOOP_INSET_SIZE}x${LOOP_INSET_SIZE}@2x?access_token=${token}`;
-  const baseMap = await fetchMapboxStatic(url);
-
-  // Smaller radius so a count-7 dot doesn't swallow the Loop rectangle.
-  const insetRadius = (count) => Math.round(8 + 8 * Math.log2(count + 1));
-  const clusters = clusterByPixels(
-    loopPoints,
-    centerLat,
-    centerLon,
-    zoom,
-    LOOP_INSET_SIZE,
-    LOOP_INSET_SIZE,
-    insetRadius,
-  );
-
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${LOOP_INSET_SIZE}" height="${LOOP_INSET_SIZE}">
-    ${renderClusters(clusters).join('\n')}
-    <rect x="2" y="2" width="${LOOP_INSET_SIZE - 4}" height="${LOOP_INSET_SIZE - 4}" fill="none" stroke="#fff" stroke-width="4"/>
-    <rect x="10" y="10" width="120" height="32" fill="#000" fill-opacity="0.8" rx="3"/>
-    <text x="70" y="32" fill="#fff" text-anchor="middle" font-family="Inter, Helvetica, Arial, sans-serif" font-size="18" font-weight="600">Downtown</text>
-  </svg>`;
-
-  return sharp(baseMap)
-    .resize(LOOP_INSET_SIZE, LOOP_INSET_SIZE)
-    .composite([{ input: Buffer.from(svg), top: 0, left: 0 }])
-    .png()
+  const url = `https://api.mapbox.com/styles/v1/${STYLE}/static/${centerLon.toFixed(5)},${centerLat.toFixed(5)},${zoom.toFixed(2)}/${MAP_W}x${MAP_H}@2x?access_token=${token}`;
+  const baseMap = await sharp(await fetchMapboxStatic(url, 30000))
+    .resize(MAP_W, MAP_H)
+    .modulate({ brightness: 0.85 })
     .toBuffer();
-}
 
-async function renderHeatmap({ points, kind, trainLines = null, lineColors = null }) {
-  const bbox = CHICAGO_BBOX;
-  const centerLat = (bbox.minLat + bbox.maxLat) / 2;
-  const centerLon = (bbox.minLon + bbox.maxLon) / 2;
-  const rawZoom = fitZoom(bbox, WIDTH, HEIGHT, 40);
-  const zoom = Math.max(9, Math.min(13, rawZoom));
-
-  // Train: overlay line shapes so circles sit on visible track. Bus: basemap
-  // streets are enough context — 100+ route overlays would blow the URL limit.
-  const overlays = [];
+  const layers = [];
   if (kind === 'train' && trainLines && lineColors) {
     for (const [line, segments] of Object.entries(trainLines)) {
-      const color = lineColors[line] || 'ffffff';
-      for (const pts of segments) {
-        if (!pts || pts.length < 2) continue;
-        overlays.push(`path-2+${color}-0.6(${encodeURIComponent(encode(pts))})`);
+      for (const seg of segments) {
+        if (!seg || seg.length < 2) continue;
+        const d = pathD(seg, proj);
+        layers.push(
+          `<path d="${d}" fill="none" stroke="#fff" stroke-opacity="0.18" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>`,
+          `<path d="${d}" fill="none" stroke="#${lineColors[line] || 'fff'}" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>`,
+        );
       }
     }
   }
+  for (const r of ranked) {
+    if (!r.path || r.path.length < 2) continue;
+    layers.push(
+      `<path d="${pathD(r.path, proj)}" fill="none" stroke="#fff" stroke-opacity="0.55" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>`,
+    );
+  }
 
-  const token = requireMapboxToken();
-  const overlayStr = overlays.length ? `${overlays.join(',')}/` : '';
-  const url = `https://api.mapbox.com/styles/v1/${STYLE}/static/${overlayStr}${centerLon.toFixed(5)},${centerLat.toFixed(5)},${zoom.toFixed(2)}/${WIDTH}x${HEIGHT}@2x?access_token=${token}`;
-  const baseMap = await fetchMapboxStatic(url, 30000);
+  const color = MARKER_COLOR[kind];
+  for (const p of [...points].sort((a, b) => a.count - b.count)) {
+    const { x, y } = proj(p.lat, p.lon);
+    if (x < 0 || x > MAP_W || y < HEADER_H || y > SIZE) continue;
+    layers.push(
+      `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${markerRadius(kind, p.count).toFixed(1)}" fill="${color}" fill-opacity="${kind === 'bus' ? 0.75 : 0.85}" stroke="${BG}" stroke-width="${kind === 'bus' ? 1 : 2}"/>`,
+    );
+  }
 
-  // Tag each point as Loop or non-Loop so clustering can refuse cross-
-  // boundary merges. Without this, a Loop station and a near-Loop station
-  // (Belmont, Fullerton) can merge at citywide zoom and the resulting
-  // bubble's count exceeds what the Loop inset shows below — confusing
-  // because the inset only breaks down strict-Loop stations.
-  const inLoop = (lat, lon) =>
-    lat >= LOOP_BBOX.minLat &&
-    lat <= LOOP_BBOX.maxLat &&
-    lon >= LOOP_BBOX.minLon &&
-    lon <= LOOP_BBOX.maxLon;
-  const taggedPoints = points.map((p) => ({ ...p, group: inLoop(p.lat, p.lon) ? 'loop' : 'rest' }));
-  const clusters = clusterByPixels(
-    taggedPoints,
-    centerLat,
-    centerLon,
-    zoom,
-    WIDTH,
-    HEIGHT,
-    radiusForCount,
-  );
-  // Loop inset sits bottom-left, so anchor the legend top-right where it's
-  // unlikely to collide with hotspots (Chicago's east edge is the lakefront).
-  const maxClusterCount = clusters.reduce((m, c) => Math.max(m, c.count), 0);
-  const legend = buildLegend(maxClusterCount);
-  const legendX = WIDTH - legend.width - 20;
-  const legendY = 20;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}">${renderClusters(clusters).join('\n')}<g transform="translate(${legendX}, ${legendY})">${legend.svg}</g></svg>`;
-
-  const composites = [{ input: Buffer.from(svg), top: 0, left: 0 }];
-  const insetBuf = await renderLoopInset({ points, kind, trainLines, lineColors });
-  composites.push({
-    input: insetBuf,
-    top: HEIGHT - LOOP_INSET_SIZE - LOOP_INSET_MARGIN,
-    left: LOOP_INSET_MARGIN,
+  // Badge anchor: the spot itself, or for a route the stop where it bunched most.
+  const anchors = ranked.map((r) => {
+    const a = r.anchor || r;
+    const { x, y } = proj(a.lat, a.lon);
+    return { x, y, badge: r.badge, offset: kind === 'train' ? markerRadius(kind, r.count) : 0 };
   });
+  const placed = placeBadges(anchors, 0, MAP_W, HEADER_H, SIZE);
+  for (const b of placed) {
+    if (Math.hypot(b.bx - b.x, b.by - b.y) > BADGE_R) {
+      layers.push(
+        `<line x1="${b.x.toFixed(1)}" y1="${b.y.toFixed(1)}" x2="${b.bx.toFixed(1)}" y2="${b.by.toFixed(1)}" stroke="#fff" stroke-width="2"/>`,
+      );
+    }
+  }
+  for (const b of [...placed].reverse()) layers.push(badgeSvg(kind, b.bx, b.by, b.badge));
 
-  return sharp(baseMap)
-    .resize(WIDTH, HEIGHT)
-    .composite(composites)
-    .jpeg({ quality: 85 })
+  const titleFit = await fitText(title, SIZE - 80, 48, 30);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}">
+    ${layers.join('\n')}
+    <text x="40" y="76" fill="${TEXT}" font-family="${FONT}" font-size="${titleFit.size}" font-weight="700">${xmlEscape(titleFit.text)}</text>
+    <text x="40" y="118" fill="${SUBTEXT}" font-family="${FONT}" font-size="26" font-weight="500">${xmlEscape(subtitle)}</text>
+    ${await renderPanel({ kind, ranked, panelTitle, footnote, keyMax: Math.max(1, ...points.map((p) => p.count)) })}
+  </svg>`;
+
+  return sharp({ create: { width: SIZE, height: SIZE, channels: 3, background: BG } })
+    .composite([
+      { input: baseMap, top: HEADER_H, left: 0 },
+      { input: Buffer.from(svg), top: 0, left: 0 },
+    ])
+    .jpeg({ quality: 88 })
     .toBuffer();
 }
 
-module.exports = { renderHeatmap, radiusForCount, CHICAGO_BBOX, LOOP_BBOX };
+module.exports = { renderHeatmap, markerRadius };

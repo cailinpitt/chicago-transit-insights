@@ -214,7 +214,7 @@ Four cases (pulse-first/CTA-first/pulse-only/CTA-only) detailed in
 | Disruption (pulse/manual) text | `src/shared/disruption.js` |
 | Threading + post helpers | `src/shared/bluesky.js` |
 | Map renderers | `src/map/index.js`, `src/map/common.js` |
-| Recap | `src/shared/recap.js`, `src/shared/recapPost.js` |
+| Recap (bus/train thread) | `src/shared/recapThread.js` (thread order), `src/shared/recapSummary.js` (root scorecard), `src/shared/recap.js` (loaders), `src/shared/recapPost.js`; images in `src/map/{recapSummary,heatmap,gapChart}.js` |
 | Bus route lists | `src/bus/routes.js` |
 | Train station/line data | `src/train/data/{trainStations,trainLines}.json` |
 | Audit invariants | `bin/audit-alerts.js` |

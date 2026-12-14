@@ -118,6 +118,41 @@ function loadTrainHeatmap(since, until) {
   return bucket(events, resolveTrainStation);
 }
 
+// Bus bunching is spread thin across stops (a week is mostly 1 per stop), so
+// the bus recap ranks routes. Each carries its most-observed pattern as a
+// path plus the stop it bunched at most, for placing its label on the map.
+function loadBusRouteLeaderboard(since, until) {
+  const byRoute = new Map();
+  for (const ev of loadEvents('bus', since, until)) {
+    let r = byRoute.get(ev.route);
+    if (!r) {
+      r = { route: ev.route, count: 0, pids: new Map(), events: [] };
+      byRoute.set(ev.route, r);
+    }
+    r.count += 1;
+    if (ev.direction) r.pids.set(ev.direction, (r.pids.get(ev.direction) || 0) + 1);
+    r.events.push(ev);
+  }
+  return [...byRoute.values()]
+    .sort((a, b) => b.count - a.count || a.route.localeCompare(b.route, 'en', { numeric: true }))
+    .map((r) => {
+      const pid = [...r.pids.entries()]
+        .filter(([p]) => readCachedPattern(p))
+        .sort((a, b) => b[1] - a[1])[0]?.[0];
+      const pattern = pid ? readCachedPattern(pid) : null;
+      const stops = bucket(
+        r.events,
+        (ev) => resolveBusStop(ev) || resolveBusStopAnywhere(ev.near_stop),
+      );
+      return {
+        route: r.route,
+        count: r.count,
+        path: pattern ? pattern.points.map((pt) => [pt.lat, pt.lon]) : null,
+        anchor: stops[0] ? { lat: stops[0].lat, lon: stops[0].lon, label: stops[0].label } : null,
+      };
+    });
+}
+
 function loadGapLeaderboard(kind, since, until) {
   const db = getDb();
   const rows = db
@@ -225,6 +260,7 @@ function formatRangeLabel(start, end) {
 module.exports = {
   loadBusHeatmap,
   loadTrainHeatmap,
+  loadBusRouteLeaderboard,
   loadGapLeaderboard,
   rangeForWindow,
   // exported for tests

@@ -7,6 +7,7 @@ module.exports = {
   ...require('./train/gaps'),
   ...require('./heatmap'),
   ...require('./gapChart'),
+  ...require('./recapSummary'),
   ...require('./disruption'),
   ...require('./bus/disruption'),
   ...require('./crossBunching'),

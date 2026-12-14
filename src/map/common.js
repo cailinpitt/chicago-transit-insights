@@ -533,6 +533,7 @@ module.exports = {
   perpendicularFromBearing,
   thinPolylinePoints,
   measureTextWidth,
+  fitText,
   fitTitlePill,
   paddedBbox,
   bboxOf,
@@ -550,6 +551,17 @@ async function fitTitlePill(text, baseFontSize, maxPillWidth, { padding = 48 } =
     textW = await measureTextWidth(text, fontSize, { bold: true });
   }
   return { fontSize, pillWidth: padding + textW };
+}
+
+// Shrink toward `minSize`, then ellipsize, until `text` fits in `maxW`.
+async function fitText(text, maxW, size, minSize, { bold = true } = {}) {
+  let s = size;
+  while (s > minSize && (await measureTextWidth(text, s, { bold })) > maxW) s -= 1;
+  let t = text;
+  while (t.length > 4 && (await measureTextWidth(t, s, { bold })) > maxW) {
+    t = `${t.slice(0, -2).trimEnd()}…`;
+  }
+  return { text: t, size: s };
 }
 
 // Real glyph measurement via librsvg — the same renderer that draws the SVG

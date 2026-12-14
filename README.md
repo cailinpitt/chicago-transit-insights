@@ -17,14 +17,14 @@ This README is written for operators running their own copy. If you just want to
 - **Bunching** — clusters of buses on the same route/direction, as an annotated map. Reply includes a ~10-minute timelapse video of the cluster, with traffic signals and bus stops annotated.
 - **Gaps** — long stretches with no bus service, compared against the scheduled headway from GTFS.
 - **Speedmap** — a bus route color-coded by observed speed over a 1-hour window.
-- **Heatmap** — weekly/monthly rollup of chronic bunching + gap stops, plotted across Chicago.
+- **Recap** — weekly/monthly thread: a summary scorecard (bunches, gaps, cancellation rate vs the prior window, worst routes), then replies for where buses bunched (map), headway gaps, and CTA-cancelled trips.
 - **Ghost buses** — hourly rollup of routes with materially fewer active buses than the schedule implies.
 
 ### Train (`@ctatraininsights`)
 - **Bunching** — clusters (2+) of L trains running too close together, with map + timelapse reply.
 - **Gaps** — long stretches with no L service on a given line/direction, using the GTFS rail schedule.
 - **Speedmap** — an L line color-coded by observed train speed, with a separate ribbon per direction. For Purple, truncates to the shuttle segment outside express hours.
-- **Heatmap** — weekly/monthly rollup of chronic bunching + gap stations, with a Loop inset since five lines share the elevated rectangle.
+- **Recap** — weekly/monthly thread: a per-line summary scorecard (bunches, gaps, cancellation rate vs the prior window), then replies for where trains bunched (map), headway gaps, and CTA-cancelled trips.
 - **Snapshot** — 15-minute timelapse of every active train system-wide, with a Loop inset.
 - **Ghost trains** — hourly rollup of line/direction pairs missing trains vs. the schedule.
 
@@ -133,12 +133,12 @@ All bin scripts accept `--dry-run` (writes image under `assets/` instead of post
 | `npm run bunching` / `:dry` | Bus bunching detection |
 | `npm run gaps` / `:dry` | Bus gap detection |
 | `npm run speedmap` / `:dry` | Bus speedmap collection (1-hour window) |
-| `npm run recap` / `:dry` | Bus recap — bunching heatmap + threaded gap-leaderboard reply |
+| `npm run recap` / `:dry` | Bus recap — summary scorecard, then bunching-map, gap-chart and cancellation replies |
 | `npm run ghosts` / `:dry` | Bus ghost rollup (hourly) |
 | `npm run train-bunching` / `:dry` | Train bunching detection |
 | `npm run train-gaps` / `:dry` | Train gap detection |
 | `npm run train-speedmap` / `:dry` | Train speedmap collection (1-hour window) |
-| `npm run train-recap` / `:dry` | Train recap — bunching heatmap + threaded gap-leaderboard reply |
+| `npm run train-recap` / `:dry` | Train recap — summary scorecard, then bunching-map, gap-chart and cancellation replies |
 | `npm run train-snapshot` / `:dry` | System-wide L snapshot |
 | `npm run train-ghosts` / `:dry` | Train ghost rollup (hourly) |
 | `node bin/bus/alerts.js` (`ALERTS_DRY_RUN=1` or `--dry-run` for dry) | Bus alert republishing + resolution replies |
@@ -273,18 +273,23 @@ Reply: ~10-minute timelapse following the next bus closing in on the wait stop, 
 ![Bus speedmap](docs/images/bus-speedmap.jpg)
 
 ### Bus recap
-> 🚌 Chronic bus bunching spots, this week
+> 🚌 CTA buses, week in review: Dec 6 – 13
 >
-> 97 bunches observed near 27 stops:
-> · Grand & Union — Route 66 (9)
-> · Michigan & Superior — Routes 147, 151 (5)
-> · Washington & Canal — Routes 20, 56, 60 (5)
+> 374 bunches (▼ 2%)
+> 318 headway gaps (▼ 2%)
+> 1.7% of trips cancelled (▲ 0.4 pts)
 >
-> Only what the bot observed; real totals are higher.
+> Most bunching: #66 Chicago (28)
+> Most gaps: #49 Western (29)
+> Highest cancel rate: #10 Obama Presidential Center/Museum of Science & Industry (14%)
+>
+> Details by route in the thread 🧵
 
-![Bus heatmap](docs/images/heatmap-bus.jpg)
+![Bus recap summary](docs/images/recap-summary-bus.jpg)
 
-Reply: a square bar chart of headway gaps by route over the same window.
+Replies, in order: where buses bunched (every bunch as a dot, the most-bunched routes drawn and ranked), a bar chart of headway gaps by route, and trips CTA cancelled.
+
+![Bus bunching map](docs/images/heatmap-bus.jpg)
 
 ### Bus ghost rollup
 > 👻 Ghost buses, past hour
@@ -328,18 +333,23 @@ Reply: ~10-minute timelapse of the bunch.
 ![Train snapshot](docs/images/snapshot.jpg)
 
 ### Train recap
-> 🚆 Chronic train bunching spots, this week
+> 🚆 CTA trains, week in review: Dec 6 – 13
 >
-> 74 bunches observed near 18 stations:
-> · Belmont — Red, Brown, Purple (7)
-> · Adams/Wabash — Brown, Green, Purple (7)
-> · Montrose — Blue (5)
+> 108 bunches (▲ 7% vs prior week)
+> 56 headway gaps (▲ 24% vs prior week)
+> 8.3% of trips cancelled (▲ 0.1 pts vs prior week)
 >
-> Only what the bot observed; real totals are higher.
+> Most bunching: Red (22)
+> Most gaps: Red (33)
+> Highest cancel rate: Brown (15%)
+>
+> Details by line in the thread 🧵
 
-![Train heatmap](docs/images/heatmap-train.jpg)
+![Train recap summary](docs/images/recap-summary-train.jpg)
 
-Reply: a square bar chart of headway gaps by line over the same window, with each bar in the line's brand color.
+Replies, in order: where trains bunched (every station with a bunch, top stations numbered and ranked), a bar chart of headway gaps by line in brand colors, and trips CTA cancelled.
+
+![Train bunching map](docs/images/heatmap-train.jpg)
 
 ### Train ghost rollup
 > 👻 Ghost trains, past hour
