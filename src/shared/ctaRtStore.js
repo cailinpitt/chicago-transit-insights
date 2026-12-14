@@ -424,6 +424,19 @@ function recordServiceCuts({ kind, serviceDate, cuts, now = Date.now() }, { db =
   return opened;
 }
 
+function openServiceCut({ kind, line, directionId, serviceDate }, { db = getDb() } = {}) {
+  return db
+    .prepare(
+      `SELECT * FROM service_cuts WHERE kind = ? AND line = ? AND direction_id IS ?
+       AND service_date = ? AND closed_ts IS NULL ORDER BY id DESC LIMIT 1`,
+    )
+    .get(kind, line, directionId ?? null, serviceDate);
+}
+
+function markServiceCutPosted(id, postUri, { db = getDb() } = {}) {
+  db.prepare('UPDATE service_cuts SET posted = 1, post_uri = ? WHERE id = ?').run(postUri, id);
+}
+
 // observe-cta-rt delivered polls continuously over the window. Without that,
 // "no cancellations" can't be told apart from "not watching".
 function isCtaRtFeedHealthy(now, windowMs, { db = getDb() } = {}) {
@@ -465,6 +478,8 @@ module.exports = {
   getCancellationsByRoute,
   isCtaRtFeedHealthy,
   recordServiceCuts,
+  openServiceCut,
+  markServiceCutPosted,
   FULL_COVERAGE,
   serviceDayStartMs,
   coverageFor,

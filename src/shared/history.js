@@ -397,8 +397,8 @@ function db() {
     -- Service-cut episodes (src/train/serviceCuts.js): CTA has cancelled a
     -- large share of a line/direction's next hour of departures. One row per
     -- episode, refreshed each pulse tick while it lasts; closed_ts once it has
-    -- been clear for a few minutes. text = the post it would make (record-only
-    -- until validated, plan-12-4-26.md Step 3). Kept forever.
+    -- been clear for a few minutes. text = the peak post text; posted/post_uri
+    -- once it met the post bar and went out. Kept forever.
     CREATE TABLE IF NOT EXISTS service_cuts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       kind TEXT NOT NULL,

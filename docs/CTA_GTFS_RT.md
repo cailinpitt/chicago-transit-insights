@@ -163,7 +163,7 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
   - **Buses:** the systemwide rate, then the highest-rate routes with at least
     100 scheduled trips in the window.
   - Rows shed to fit 300 graphemes.
-- **Service-cut heads-up** (trains, **record-only**). After each train-pulse
+- **Service-cut heads-up** (trains, posting since 2026-12-13). After each train-pulse
   run, `runServiceCuts` in `bin/train/pulse.js` checks every line and direction
   for CTA having cancelled **≥ 3 and ≥ 30%** of the departures scheduled in the
   next 60 min (`src/train/serviceCuts.js`).
@@ -185,11 +185,15 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
     both loop ends and both Green branches.
   - **Skips:** the whole check is skipped unless `observe-cta-rt` polled
     continuously for the last 10 min.
-  - **Before it can post:** `npm run review-service-cuts -- --days=7` lists each
-    episode with how many of its cancelled trips were later seen running, and
-    whether pulse/gap/ghost/near-miss events on that line corroborate it.
-    Posting (to `@ctaalertinsights`, threaded into an open pulse/roundup on the
-    line) waits on that review.
+  - **Posting:** an episode posts once to `@ctaalertinsights`, the first tick it
+    reaches **≥ 4 and ≥ 40%** (`meetsPostBar`), as a reply to an open CTA alert
+    on the line when there is one. Episodes below that bar are still recorded.
+    `posted`/`post_uri` mark it, so a reopened episode doesn't post again.
+    `SERVICE_CUTS_RECORD_ONLY=1` (or `PULSE_DRY_RUN=1`) logs instead.
+  - **Why that bar:** the Dec 7–13 review (`npm run review-service-cuts --
+    --days=7`) found 37 episodes at ≥ 3 / 30%, up to 12 a day, against a normal
+    Blue/Brown cancellation rate near 13–15%. ≥ 4 / 40% kept 10, at most 4 a
+    day.
 
 ## Monitoring
 

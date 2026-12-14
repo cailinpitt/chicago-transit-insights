@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Review record-only service-cut episodes (src/train/serviceCuts.js) before
-// they're allowed to post: for each episode, did the cancelled trips stay
+// Review service-cut episodes (src/train/serviceCuts.js), e.g. before
+// changing the post bar: for each episode, did the cancelled trips stay
 // cancelled (none revoked), and did any other detector see the gap riders
 // would feel? Read-only.
 //

@@ -204,7 +204,7 @@ function ctaRtMetrics(db, now) {
       out.push(point('ghost_cancellation_backed_drops_24h', r.candidates, { kind: r.kind }));
     }
   }
-  // Service-cut heads-up episodes (record-only until validated).
+  // Service-cut heads-up episodes.
   if (tableExists(db, 'service_cuts')) {
     for (const r of db
       .prepare('SELECT kind, COUNT(*) AS n FROM service_cuts WHERE closed_ts IS NULL GROUP BY kind')

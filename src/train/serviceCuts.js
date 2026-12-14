@@ -1,14 +1,19 @@
 // Service-cut heads-up: CTA has already cancelled a large share of a rail
 // line's upcoming departures (GTFS-realtime, published up to ~1 h ahead).
 // Forward-looking, unlike every other detector. Pure; wiring in
-// bin/train/pulse.js#runServiceCuts. Record-only until validated
-// (plan-12-4-26.md, Step 3).
+// bin/train/pulse.js#runServiceCuts. Every episode is recorded at
+// MIN_CANCELLED/MIN_SHARE; posting needs the stricter POST_* bar (chosen from
+// the Dec 7–13 review: ~10 a week instead of ~37).
 
 const { haversineFt } = require('../shared/geo');
 
 const MIN_CANCELLED = 3;
 const MIN_SHARE = 0.3;
 const LOOKAHEAD_SEC = 60 * 60;
+const POST_MIN_CANCELLED = 4;
+const POST_MIN_SHARE = 0.4;
+
+const meetsPostBar = (cut) => cut.cancelled >= POST_MIN_CANCELLED && cut.share >= POST_MIN_SHARE;
 
 // departures: [{ tripId, directionId, startSec }] scheduled to leave in the
 // lookahead window (gtfs.scheduledTrainDepartures). cancelledTripIds: Set of
@@ -81,6 +86,9 @@ module.exports = {
   MIN_CANCELLED,
   MIN_SHARE,
   LOOKAHEAD_SEC,
+  POST_MIN_CANCELLED,
+  POST_MIN_SHARE,
+  meetsPostBar,
   detectServiceCuts,
   clockLabel,
   nearestStationName,

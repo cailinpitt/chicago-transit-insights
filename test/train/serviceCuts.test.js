@@ -5,6 +5,7 @@ const Os = require('node:os');
 const Path = require('node:path');
 
 const {
+  meetsPostBar,
   detectServiceCuts,
   clockLabel,
   nearestStationName,
@@ -37,6 +38,12 @@ test('detectServiceCuts: needs >= 3 cancelled AND >= 30% of the window, per dire
     0,
   );
   assert.deepEqual(detectServiceCuts({ departures: null, cancelledTripIds: new Set() }), []);
+});
+
+test('meetsPostBar: posts need >= 4 cancelled AND >= 40%', () => {
+  assert.equal(meetsPostBar({ cancelled: 4, share: 0.4 }), true);
+  assert.equal(meetsPostBar({ cancelled: 3, share: 0.5 }), false);
+  assert.equal(meetsPostBar({ cancelled: 4, share: 4 / 11 }), false);
 });
 
 test('clockLabel reads the service-day clock', () => {
@@ -128,7 +135,12 @@ test('recordServiceCuts: opens, extends at peak, closes after going quiet, merge
   const mods = ['../../src/shared/history', '../../src/shared/ctaRtStore'];
   for (const m of mods) delete require.cache[require.resolve(m)];
   const history = require('../../src/shared/history');
-  const { recordServiceCuts, SERVICE_CUT_CLOSE_MS } = require('../../src/shared/ctaRtStore');
+  const {
+    recordServiceCuts,
+    openServiceCut,
+    markServiceCutPosted,
+    SERVICE_CUT_CLOSE_MS,
+  } = require('../../src/shared/ctaRtStore');
   try {
     const NOW = Date.parse('2026-12-04T14:00:00-06:00');
     const cut = (cancelled, scheduled, ids, text) => ({
@@ -162,6 +174,11 @@ test('recordServiceCuts: opens, extends at peak, closes after going quiet, merge
     assert.equal(row.text, 'worse');
     assert.equal(JSON.parse(row.cancelled_trip_ids).length, 6);
     assert.equal(row.closed_ts, null);
+    const key = { kind: 'train', line: 'blue', directionId: 0, serviceDate: '20261204' };
+    assert.equal(openServiceCut(key).id, row.id);
+    assert.equal(openServiceCut({ ...key, directionId: 1 }), undefined);
+    markServiceCutPosted(row.id, 'at://cut');
+    assert.equal(openServiceCut(key).posted, 1);
     // Quiet long enough: closed at its last sighting; a new cut reopens.
     recordServiceCuts({ ...base, cuts: [], now: NOW + 240000 + SERVICE_CUT_CLOSE_MS + 1 });
     row = history.getDb().prepare('SELECT * FROM service_cuts').get();

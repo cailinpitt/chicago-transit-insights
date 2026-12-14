@@ -77,6 +77,7 @@ const {
 const {
   LOOKAHEAD_SEC: SERVICE_CUT_LOOKAHEAD_SEC,
   detectServiceCuts,
+  meetsPostBar,
   nearestStationName,
   buildServiceCutText,
 } = require('../../src/train/serviceCuts');
@@ -642,10 +643,12 @@ function pulseCancellations(line) {
   };
 }
 
-// Service-cut heads-up (src/train/serviceCuts.js): record-only. Reads CTA's
-// realtime cancellations and today's schedule, not Train Tracker positions, so
-// it runs after pulse regardless of pulse's own early exits.
-function runServiceCuts(now) {
+// Service-cut heads-up (src/train/serviceCuts.js). Reads CTA's realtime
+// cancellations and today's schedule, not Train Tracker positions, so it runs
+// after pulse regardless of pulse's own early exits. Records every episode;
+// posts each once, the first tick it meets the post bar.
+// SERVICE_CUTS_RECORD_ONLY=1 turns posting off.
+async function runServiceCuts(now) {
   if (!ctaRtStore.isCtaRtFeedHealthy(now, 10 * 60 * 1000)) {
     console.log('service-cuts: CTA GTFS-rt feed not polled continuously, skipping');
     return;
@@ -685,8 +688,27 @@ function runServiceCuts(now) {
     }
   }
   const opened = ctaRtStore.recordServiceCuts({ kind: 'train', serviceDate, cuts, now });
-  for (const c of cuts) console.log(`service-cuts: [record-only] ${c.text}`);
   console.log(`service-cuts: ${cuts.length} active, ${opened.length} newly opened`);
+  const recordOnly = process.env.SERVICE_CUTS_RECORD_ONLY === '1';
+  let agent = null;
+  for (const c of cuts) {
+    const episode = ctaRtStore.openServiceCut({ kind: 'train', serviceDate, ...c });
+    if (!meetsPostBar(c) || !episode || episode.posted) {
+      console.log(`service-cuts: [recorded${episode?.posted ? ', posted earlier' : ''}] ${c.text}`);
+      continue;
+    }
+    if (DRY_RUN || recordOnly) {
+      console.log(`--- ${DRY_RUN ? 'DRY RUN' : 'RECORD-ONLY'} service cut ---\n${c.text}`);
+      continue;
+    }
+    if (!agent) agent = await loginAlerts();
+    const replyRef = await findOpenAlertReplyRef(agent, c.line, null);
+    const result = await postText(agent, c.text, replyRef);
+    ctaRtStore.markServiceCutPosted(episode.id, result.uri);
+    console.log(
+      `service-cuts: posted ${result.uri}${replyRef ? ' (in CTA alert thread)' : ''}\n${c.text}`,
+    );
+  }
 }
 
 async function main() {
@@ -694,7 +716,7 @@ async function main() {
     await runPulse();
   } finally {
     try {
-      runServiceCuts(Date.now());
+      await runServiceCuts(Date.now());
     } catch (e) {
       console.error(`service-cuts failed: ${e.stack || e.message}`);
     }
