@@ -230,6 +230,7 @@ single-file constants — search the relevant `src/{bus,train}/<feature>.js`.
 |---|---|---|
 | Bus cache window | `src/bus/api.js` | `maxStaleMs = 90s` — coupled to observe-buses cadence |
 | Ghost min snapshots | `src/bus/ghosts.js` | `MIN_SNAPSHOTS = 4` — coupled to observe-buses cadence |
+| Ghost cancellation-backed floor | `src/bus/ghosts.js` | `CANCELLATION_BACKED_MIN = 1.5`: below the 3-missing floor, ≥ 2 missing fires when CTA cancellations cover ≥ 1.5 of it (docs/GHOSTING.md) |
 | Train pulse bin | `bin/train/pulse.js` | `MIN_HOUR = 5`, `POST_COOLDOWN_MS = 90 min` |
 | Train gap cap | `bin/train/gaps.js` | `TRAIN_GAP_DAILY_CAP = 2` per rush period; cap-exempt on recent pulse/ghost |
 | Roundup scoring | `bin/incident-roundup.js` | `WINDOW_MS = 30 min`, `SCORE_THRESHOLD = 1.75`, per-source persistence bonus capped at +0.5 |

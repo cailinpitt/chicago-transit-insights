@@ -74,6 +74,10 @@ async function main() {
   // Look up schedule at window midpoint; see bin/bus/ghosts.js for why.
   const lookupAt = new Date(now - WINDOW_MS / 2);
 
+  // CTA-confirmed cancellations for the same line/direction/window: shown on
+  // each post line, logged with every evaluation, and able to admit a
+  // 2-missing deficit they back (cancellationBacked in src/bus/ghosts.js).
+  const cx = loadGhostCancellations({ kind: 'train', now, windowMs: WINDOW_MS });
   const drops = [];
   const events = await detectTrainGhosts({
     lines: ALL_LINES,
@@ -83,13 +87,17 @@ async function main() {
     expectedDuration: (line, destStation) => expectedTrainTripMinutes(line, destStation, lookupAt),
     expectedActive: (line, destStation) => expectedTrainActiveTrips(line, destStation, lookupAt),
     isLoopLine: isTrainLoopLine,
+    cancelledEquiv: (ctx) =>
+      cancellationsForGroup(cx, ctx.line, ctx.destination)?.equivalent ?? null,
     onDrop: (d) => drops.push(d),
   });
-
-  // CTA-confirmed cancellations for the same line/direction/window: shown on
-  // the post line and logged with every evaluation. Firing is unchanged.
-  const cx = loadGhostCancellations({ kind: 'train', now, windowMs: WINDOW_MS });
-  for (const e of events) e.cancellations = cancellationsForGroup(cx, e.line, e.destination);
+  for (const e of events) {
+    e.cancellations = cancellationsForGroup(cx, e.line, e.destination);
+    if (e.cancellationBacked)
+      console.log(
+        `[cancellation-backed] ${e.line} ${e.destination || 'line-wide'}: ${e.missing.toFixed(1)} missing, ${e.cancellations.equivalent.toFixed(1)} cancelled`,
+      );
+  }
   if (!argv['dry-run'] && !process.env.GHOSTS_DRY_RUN) {
     recordGhostEvaluations(
       [

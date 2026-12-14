@@ -9,6 +9,12 @@ const MISSING_ABS_THRESHOLD = 3;
 // accumulate evidence.
 const MISSING_ABS_THRESHOLD_TRAILING = 2;
 const TRAILING_DEFICIT_MIN = 2;
+// Below the absolute floor, a deficit of >= MISSING_ABS_THRESHOLD_TRAILING
+// still counts when CTA's own confirmed cancellations (vehicles-in-service
+// equivalent, same direction and hour) cover at least this much of it. From
+// the 2026-12-13 review of ghost_evaluations: tracker shortfall and CTA's
+// cancellations agreed closely in those hours (docs/GHOSTING.md).
+const CANCELLATION_BACKED_MIN = 1.5;
 const MIN_SNAPSHOTS = 4; // floor only; observe-buses gives ~120 snapshots/hour at 30s
 const MIN_OBSERVED = 2; // observed=0/1 is either a schedule bug or a gap (already covered)
 const MAX_EXPECTED_ACTIVE = 30; // sanity ceiling — most likely a bad GTFS bucket
@@ -27,6 +33,14 @@ function tailMedian(perSnapshot) {
   return median(tail);
 }
 
+function cancellationBacked(missing, cancelledEquiv) {
+  return (
+    cancelledEquiv != null &&
+    missing >= MISSING_ABS_THRESHOLD_TRAILING &&
+    Math.min(cancelledEquiv, missing) >= CANCELLATION_BACKED_MIN
+  );
+}
+
 async function detectBusGhosts({
   routes,
   getObservations,
@@ -34,6 +48,8 @@ async function detectBusGhosts({
   expectedHeadway,
   expectedDuration,
   expectedActive,
+  // (ctx) → CTA-cancelled vehicles-in-service equivalent for the group, or null.
+  cancelledEquiv,
   onDrop,
 }) {
   const events = [];
@@ -148,6 +164,8 @@ async function detectBusGhosts({
           tailMed < observedActive
         ) {
           // Trailing-deficit override admits.
+        } else if (cancellationBacked(missing, cancelledEquiv?.(ctx))) {
+          detail.cancellationBacked = true;
         } else {
           drop('below_abs_threshold', detail);
           continue;
@@ -200,6 +218,7 @@ async function detectBusGhosts({
         snapshots: perSnapshot.size,
         headway,
         duration,
+        cancellationBacked: !!detail.cancellationBacked,
       });
     }
   }
@@ -213,6 +232,8 @@ module.exports = {
   MISSING_PCT_THRESHOLD,
   MISSING_ABS_THRESHOLD,
   MISSING_ABS_THRESHOLD_TRAILING,
+  CANCELLATION_BACKED_MIN,
+  cancellationBacked,
   TRAILING_DEFICIT_MIN,
   MIN_SNAPSHOTS,
   MIN_OBSERVED,

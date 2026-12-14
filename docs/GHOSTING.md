@@ -118,7 +118,7 @@ A note on what the number does and doesn't capture: it's a *mean* headway — to
 
 If no events clear the gates, the bot stays silent. Silence is the correct answer most hours.
 
-### CTA-confirmed cancellations (display + evidence only)
+### CTA-confirmed cancellations
 
 Since 2026-12-04, CTA's GTFS-realtime feed flags cancelled trips, trains included
 (docs/CTA_GTFS_RT.md). Each ghost line now splits the missing count into how many
@@ -154,15 +154,32 @@ didn't poll continuously over the hour (`isCtaRtFeedHealthy`): "none" has to mea
 "none", not "not watching". It's also omitted for an hour that straddles the
 3 AM service-day rollover.
 
-**Firing is unchanged.** Cancellations never relax a gate. Instead, every ghost
-check (fired, shadow, or the gate that dropped it) is logged to
+Every ghost check (fired, shadow, or the gate that dropped it) is logged to
 `ghost_evaluations` with the cancelled trips and their vehicles-in-service
 equivalent (`cancelledActiveEquivalent`, the same unit as `expectedActive`).
-After ~2 weeks, the checks dropped *only* by the number-missing or steadiness
-gate with an equivalent ≥ 1.5 (`ghost_cancellation_backed_drops_24h` on
-Grafana) get hand-reviewed. If those are real, only those two gates may be
-loosened, and only when backed by cancellations. Minimum-observed, ramp-up and
-percentage-missing never are. Dry runs don't write the log.
+Dry runs don't write the log.
+
+**Cancellation-backed override (since 2026-12-13).** Below the 3-missing floor,
+a group with **≥ 2 missing** still fires when CTA's cancellations in the same
+direction and hour cover **≥ 1.5** of the deficit
+(`min(equivalent, missing) ≥ CANCELLATION_BACKED_MIN`, `cancellationBacked` in
+`src/bus/ghosts.js`). Every later gate (percentage, minimum-observed,
+noisy-polling, ramp-up) still applies; no gate besides the absolute floor is
+relaxed. Events admitted this way carry `cancellationBacked: true`.
+
+Why, from the Dec 4–13 log (9 days):
+
+- The absolute floor was the only candidate: the noisy-polling gate never
+  dropped a check.
+- Floor drops with ≥ 2 missing, ≥ 25% missing and cancellations covering ≥ 1.5:
+  47 train checks over 35 hours (Blue, Red, Brown, Green) and 30 bus checks over
+  16 hours. In those, the tracker shortfall and CTA's cancellations agreed
+  closely, e.g. Blue → Forest Park averaged 2.8 missing vs 2.6 cancelled.
+- Cancellations alone are not evidence of missing vehicles: 67 train checks had
+  ≥ 1.5 cancelled but < 1 missing (CTA ran replacement or untracked service).
+  So the override still needs the tracker to see ≥ 2 missing.
+- Effect: about 1–2 more train ghost posts a day (15 of the 35 hours had no
+  other train ghost), plus extra lines in existing posts; bus adds little.
 
 ## Why this approach
 

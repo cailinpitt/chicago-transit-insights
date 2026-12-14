@@ -126,7 +126,8 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
 
 - **Ghost posts** (bus + train): "· 2 cancelled by CTA, 1
   unannounced" / "· all 4 cancelled by CTA" / "· none cancelled by CTA" on each line, plus the `ghost_evaluations` log.
-  Display and evidence only; firing is unchanged.
+  Below the 3-missing floor, a 2-missing deficit fires when cancellations
+  cover ≥ 1.5 of it (docs/GHOSTING.md, "Cancellation-backed override").
 - **Gap and pulse posts** (bus + train): a line naming how many confirmed
   cancellations should be running now. Gaps count only the gap's direction
   (loop-line train gaps skipped); pulse counts line- or route-wide.

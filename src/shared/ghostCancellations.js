@@ -1,6 +1,6 @@
 // CTA-confirmed trip cancellations (GTFS-realtime) matched to detector groups:
-// the hourly ghosts (docs/GHOSTING.md) and gap posts (docs/GAPS.md). Display +
-// evidence only: no detector's firing depends on it (plan-12-4-26.md).
+// the hourly ghosts (docs/GHOSTING.md) and gap posts (docs/GAPS.md). Ghosts
+// also use it to admit 2-missing deficits it backs (cancellationBacked).
 
 const {
   chicagoServiceDate,

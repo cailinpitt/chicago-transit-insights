@@ -83,3 +83,76 @@ test('steady deficit (no tail concentration) still drops below abs threshold', a
   });
   assert.equal(events.length, 0, 'steady under-count should not admit via trailing override');
 });
+
+test('cancellation-backed override: a steady 2-missing deficit CTA cancelled fires', async () => {
+  const obs = buildObs({ snapshots: 12, vidsPerSnapshotByIdx: () => 4 });
+  const run = (cancelledEquiv, onDrop) =>
+    detectBusGhosts({
+      routes: ['66'],
+      getObservations: () => obs,
+      getPattern: async () => mkPattern('Eastbound'),
+      expectedHeadway: () => 10,
+      expectedDuration: () => 60,
+      expectedActive: () => 6,
+      cancelledEquiv,
+      onDrop,
+    });
+  const seen = [];
+  const backed = await run((ctx) => {
+    seen.push(ctx);
+    return 2.1;
+  });
+  assert.equal(backed.length, 1);
+  assert.equal(backed[0].cancellationBacked, true);
+  assert.deepStrictEqual(seen, [{ route: '66', direction: 'Eastbound' }]);
+  // Cancellations covering < 1.5 of the deficit, or none known: still dropped.
+  const drops = [];
+  assert.equal(
+    (
+      await run(
+        () => 1.2,
+        (d) => drops.push(d.reason),
+      )
+    ).length,
+    0,
+  );
+  assert.equal((await run(() => null)).length, 0);
+  assert.deepStrictEqual(drops, ['below_abs_threshold']);
+});
+
+test('cancellation-backed override: never below 2 missing, and later gates still apply', async () => {
+  const run = (expected, counts) =>
+    detectBusGhosts({
+      routes: ['66'],
+      getObservations: () => buildObs({ snapshots: 12, vidsPerSnapshotByIdx: counts }),
+      getPattern: async () => mkPattern('Eastbound'),
+      expectedHeadway: () => 10,
+      expectedDuration: () => 60,
+      expectedActive: () => expected,
+      cancelledEquiv: () => 5,
+    });
+  // 1.5 missing: cancellations can't make up the floor.
+  assert.equal((await run(6.5, () => 5)).length, 0);
+  // 2 of 10 missing = 20%: the percentage gate still drops it.
+  assert.equal((await run(10, () => 8)).length, 0);
+});
+
+test('cancellation-backed override: trains, line-wide loop line', async () => {
+  const { detectTrainGhosts } = require('../src/train/ghosts');
+  const obs = buildObs({ snapshots: 12, vidsPerSnapshotByIdx: () => 7 });
+  const run = (equiv) =>
+    detectTrainGhosts({
+      lines: ['brn'],
+      getObservations: () => obs,
+      findStation: () => null,
+      expectedHeadway: () => 8,
+      expectedDuration: () => 60,
+      expectedActive: () => 9.5,
+      isLoopLine: () => true,
+      cancelledEquiv: equiv,
+    });
+  const events = await run((ctx) => (ctx.line === 'brn' && ctx.scope === 'line-wide' ? 2.5 : 0));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].cancellationBacked, true);
+  assert.equal((await run(() => 0)).length, 0);
+});

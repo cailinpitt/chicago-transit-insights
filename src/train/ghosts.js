@@ -6,6 +6,7 @@ const {
   MISSING_ABS_THRESHOLD,
   MISSING_ABS_THRESHOLD_TRAILING,
   TRAILING_DEFICIT_MIN,
+  cancellationBacked,
   MIN_SNAPSHOTS,
   MIN_OBSERVED,
   MAX_EXPECTED_ACTIVE,
@@ -32,6 +33,8 @@ async function detectTrainGhosts({
   expectedDuration,
   expectedActive,
   isLoopLine,
+  // (ctx) → CTA-cancelled vehicles-in-service equivalent for the group, or null.
+  cancelledEquiv,
   onDrop,
 }) {
   const events = [];
@@ -97,6 +100,8 @@ async function detectTrainGhosts({
           tailMed < observedActive
         ) {
           // Trailing-deficit override admits.
+        } else if (cancellationBacked(missing, cancelledEquiv?.(ctx))) {
+          detail.cancellationBacked = true;
         } else {
           drop('below_abs_threshold', detail);
           continue;
@@ -133,6 +138,7 @@ async function detectTrainGhosts({
         snapshots: perSnapshot.size,
         headway,
         duration,
+        cancellationBacked: !!detail.cancellationBacked,
       });
       continue;
     }
@@ -216,6 +222,8 @@ async function detectTrainGhosts({
           tailMed < observedActive
         ) {
           // Trailing-deficit override admits.
+        } else if (cancellationBacked(missing, cancelledEquiv?.(ctx))) {
+          detail.cancellationBacked = true;
         } else {
           drop('below_abs_threshold', detail);
           continue;
@@ -252,6 +260,7 @@ async function detectTrainGhosts({
         snapshots: perSnapshot.size,
         headway,
         duration,
+        cancellationBacked: !!detail.cancellationBacked,
       });
     }
   }

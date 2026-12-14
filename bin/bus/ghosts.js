@@ -87,6 +87,12 @@ async function main() {
   // the prior wall-clock hour, so `now` would mis-bucket at rush-hour transitions.
   const lookupAt = new Date(now - WINDOW_MS / 2);
 
+  // CTA-confirmed cancellations for the same route/direction/window: shown on
+  // each post line, logged with every evaluation, and able to admit a
+  // 2-missing deficit they back (cancellationBacked in src/bus/ghosts.js).
+  const cx = loadGhostCancellations({ kind: 'bus', now, windowMs: WINDOW_MS });
+  const cancellationsFor = (route, direction) =>
+    summarizeFor(cx, route, busDirectionMatcher(direction));
   const drops = [];
   const allEvents = await detectBusGhosts({
     routes: allRoutes,
@@ -95,15 +101,16 @@ async function main() {
     expectedHeadway: (route, pattern) => expectedHeadwayMin(route, pattern, lookupAt),
     expectedDuration: (route, pattern) => expectedTripMinutes(route, pattern, lookupAt),
     expectedActive: (route, pattern) => expectedActiveTrips(route, pattern, lookupAt),
+    cancelledEquiv: (ctx) => cancellationsFor(ctx.route, ctx.direction)?.equivalent ?? null,
     onDrop: (d) => drops.push(d),
   });
-
-  // CTA-confirmed cancellations for the same route/direction/window: shown on
-  // the post line and logged with every evaluation. Firing is unchanged.
-  const cx = loadGhostCancellations({ kind: 'bus', now, windowMs: WINDOW_MS });
-  const cancellationsFor = (route, direction) =>
-    summarizeFor(cx, route, busDirectionMatcher(direction));
-  for (const e of allEvents) e.cancellations = cancellationsFor(e.route, e.direction);
+  for (const e of allEvents) {
+    e.cancellations = cancellationsFor(e.route, e.direction);
+    if (e.cancellationBacked)
+      console.log(
+        `[cancellation-backed] ${e.route} ${e.direction}: ${e.missing.toFixed(1)} missing, ${e.cancellations.equivalent.toFixed(1)} cancelled`,
+      );
+  }
 
   const events = allEvents.filter((e) => ghostRouteSet.has(e.route));
   const shadow = allEvents.filter((e) => !ghostRouteSet.has(e.route));
