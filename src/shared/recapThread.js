@@ -221,21 +221,4 @@ async function buildRecapThread({ mode, window, now = Date.now() }) {
   return posts;
 }
 
-// Posts the thread: each reply hangs off the previous post, all under the root.
-async function publishThread(agent, posts, { postWithImage, postText }) {
-  let root = null;
-  let parent = null;
-  for (const p of posts) {
-    const ref = root
-      ? { root: { uri: root.uri, cid: root.cid }, parent: { uri: parent.uri, cid: parent.cid } }
-      : undefined;
-    const res = p.image
-      ? await postWithImage(agent, p.text, p.image, p.alt, ref)
-      : await postText(agent, p.text, ref);
-    console.log(`${p.name}: ${res.url}`);
-    root = root || res;
-    parent = res;
-  }
-}
-
-module.exports = { buildRecapThread, publishThread, stripLineParens };
+module.exports = { buildRecapThread, stripLineParens };

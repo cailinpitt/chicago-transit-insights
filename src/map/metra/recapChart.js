@@ -39,7 +39,7 @@ function axisFloor(entries) {
 }
 
 function renderRecapChart({ entries, window, windowLabel = null, lineColors = null }) {
-  const title = '🚆 Metra on-time by line';
+  const title = 'Metra on time by line';
   const label = windowLabel || WINDOW_LABELS[window] || window;
   const floor = entries.length > 0 ? axisFloor(entries) : 0;
   const subtitle =
@@ -69,7 +69,7 @@ function renderRecapChart({ entries, window, windowLabel = null, lineColors = nu
       return [
         `<text x="${barX - 16}" y="${labelY}" fill="${TEXT}" text-anchor="end" font-family="Inter, Helvetica, Arial, sans-serif" font-size="28" font-weight="600">${xmlEscape(labelText)}</text>`,
         `<rect x="${barX}" y="${y}" width="${w}" height="${rowHeight}" rx="${barRadius}" fill="${color}"/>`,
-        `<text x="${pctX}" y="${labelY}" fill="${TEXT}" text-anchor="start" font-family="Inter, Helvetica, Arial, sans-serif" font-size="28" font-weight="700">${e.reliabilityPct}%</text>`,
+        `<text x="${pctX}" y="${labelY}" fill="${TEXT}" text-anchor="start" font-family="Inter, Helvetica, Arial, sans-serif" font-size="28" font-weight="700">${e.reliabilityPct.toFixed(1)}%</text>`,
       ].join('');
     })
     .join('\n');

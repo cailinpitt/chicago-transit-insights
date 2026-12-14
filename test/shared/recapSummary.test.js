@@ -5,7 +5,7 @@ const Fs = require('node:fs');
 const Os = require('node:os');
 
 const { formatDelta, buildSummaryText } = require('../../src/shared/recapSummary');
-const { publishThread } = require('../../src/shared/recapThread');
+const { publishThread } = require('../../src/shared/postThread');
 
 test('formatDelta reports percent change for counts and points for rates', () => {
   assert.equal(formatDelta(108, 100), '▲ 8%');

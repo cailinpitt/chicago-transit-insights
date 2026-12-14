@@ -3,7 +3,8 @@ require('../../src/shared/env');
 
 const argv = require('minimist')(process.argv.slice(2));
 
-const { buildRecapThread, publishThread } = require('../../src/shared/recapThread');
+const { buildRecapThread } = require('../../src/shared/recapThread');
+const { publishThread } = require('../../src/shared/postThread');
 const { loginBus, postWithImage, postText } = require('../../src/bus/bluesky');
 const { setup, writeDryRunAsset, runBin } = require('../../src/shared/runBin');
 

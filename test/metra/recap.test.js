@@ -6,6 +6,10 @@ const {
   chartEntries,
   buildPostText,
   buildAltText,
+  buildSummaryText,
+  buildDelaysReplyText,
+  buildCancellationsReplyText,
+  formatDelta,
   worstDelayLabel,
 } = require('../../src/metra/recap');
 const { axisFloor } = require('../../src/map/metra/recapChart');
@@ -82,20 +86,68 @@ test('chartEntries drops lines with no denominator and sorts least-reliable firs
 
 // --- post text ---
 
-test('post text leads with systemwide on-time and trip count', () => {
+test('chart reply text names the least reliable lines', () => {
   const recap = buildRecap({
-    events: [
-      cancel('UP-NW'),
-      delay('UP-NW', 30, { headsign: 'Harvard', scheduledDepLabel: '7:00 AM' }),
-    ],
+    events: [cancel('UP-NW'), delay('UP-NW', 30), delay('BNSF', 20)],
     scheduledByLine: SCHEDULED,
   });
   const text = buildPostText({ recap, windowLabel: 'May 2026' });
-  assert.match(text, /🚆 Metra recap · May 2026/);
-  assert.match(text, /on-time/i);
-  assert.match(text, /scheduled trips/);
-  assert.match(text, /Worst delay: 30 min — 7:00 AM Harvard \(Union Pacific Northwest\)/);
-  assert.ok(text.length <= 300, 'within Bluesky grapheme budget');
+  assert.match(text, /📊 Metra on time by line, May 2026/);
+  assert.match(text, /· Union Pacific Northwest 95\.0%\n· BNSF 99\.0%/);
+  assert.match(text, /190 scheduled trips/);
+});
+
+// --- recap thread ---
+
+test('summary text leads with on-time, cancelled and late vs the prior window', () => {
+  const recap = buildRecap({
+    events: [cancel('UP-NW'), cancel('UP-NW', true), delay('BNSF', 20), delay('BNSF', 40)],
+    scheduledByLine: SCHEDULED,
+  });
+  const prior = buildRecap({ events: [cancel('BNSF')], scheduledByLine: SCHEDULED });
+  const text = buildSummaryText({ recap, prior, window: 'week', windowLabel: 'Dec 6 – 13' });
+  assert.match(text, /^🚆 Metra, week in review: Dec 6 – 13/);
+  assert.match(text, /97\.9% of trips on time \(▼ 1\.6 pts vs prior week\)/);
+  assert.match(text, /2 trips cancelled \(▲ 100% vs prior week\)/);
+  assert.match(text, /2 trips 15\+ min late\n/);
+  assert.match(text, /Least on time: Union Pacific Northwest \(95\.0%\)/);
+  assert.match(text, /Most late: BNSF \(2\)/);
+  assert.ok(text.length <= 300);
+});
+
+test('formatDelta uses points for percentages and skips a zero baseline', () => {
+  assert.strictEqual(formatDelta(84.7, 86.9, { pts: true }), '▼ 2.2 pts');
+  assert.strictEqual(formatDelta(102, 69), '▲ 48%');
+  assert.strictEqual(formatDelta(3, 0), null);
+  assert.strictEqual(formatDelta(5, 5), 'no change');
+});
+
+test('delays reply buckets lateness and lists the worst trips as lower bounds', () => {
+  const recap = buildRecap({
+    events: [
+      delay('BNSF', 17),
+      delay('UP-N', 87, { headsign: 'Kenosha', scheduledDepLabel: '11:20 AM' }),
+      delay('UP-NW', 45),
+      delay('RI', 50), // no schedule for RI: excluded like the systemwide count
+    ],
+    scheduledByLine: SCHEDULED,
+  });
+  const text = buildDelaysReplyText({ recap, windowLabel: 'Dec 6 – 13' });
+  assert.match(text, /3 trips ran late\./);
+  assert.match(text, /15–29 min: 1 · 30–59 min: 1 · 60\+ min: 1/);
+  assert.match(text, /· 87\+ min — 11:20 AM to Kenosha \(Union Pacific North\)/);
+});
+
+test('cancellations reply splits confirmed from inferred', () => {
+  const recap = buildRecap({
+    events: [cancel('UP-N'), cancel('UP-N', true), cancel('BNSF', true)],
+    scheduledByLine: SCHEDULED,
+  });
+  const text = buildCancellationsReplyText({ recap, windowLabel: 'Dec 6 – 13' });
+  assert.match(text, /3 trips \(1\.6% of scheduled\)/);
+  assert.match(text, /· 1 cancelled by Metra/);
+  assert.match(text, /· 2 scheduled but not seen \(unconfirmed\)/);
+  assert.match(text, /Union Pacific North 2\nBNSF 1/);
 });
 
 test('post text handles an empty schedule gracefully', () => {

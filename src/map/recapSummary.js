@@ -43,18 +43,105 @@ function tile(x, w, label, value, delta) {
   ].join('');
 }
 
-function routeChip(kind, x, cy, row, { lineColors, formatRoute }) {
-  if (kind === 'train') {
-    return [
-      `<circle cx="${x + 12}" cy="${cy}" r="12" fill="#${lineColors[row.route] || 'fff'}" stroke="#fff" stroke-opacity="0.35" stroke-width="1.5"/>`,
-      txt(x + 38, cy + 10, formatRoute(row.route), { size: 28, weight: 700 }),
-    ].join('');
-  }
-  const w = Math.max(SHIELD_W, 16 + row.route.length * 14);
+// Line chip: brand-color dot + name (CTA L, Metra).
+async function lineChip(x, cy, color, name, maxW, size = 28) {
+  const fit = await fitText(name, maxW - 38, size, 18);
+  return [
+    `<circle cx="${x + 12}" cy="${cy}" r="12" fill="#${color || 'fff'}" stroke="#fff" stroke-opacity="0.35" stroke-width="1.5"/>`,
+    txt(x + 38, cy + fit.size * 0.36, fit.text, { size: fit.size, weight: 700 }),
+  ].join('');
+}
+
+// Bus chip: white route shield + route name.
+async function busChip(x, cy, route, name, maxW) {
+  const w = Math.max(SHIELD_W, 16 + route.length * 14);
+  const fit = await fitText(name, maxW - w - 34, 26, 20);
   return [
     `<rect x="${x}" y="${cy - 18}" width="${w}" height="36" rx="6" fill="#fff"/>`,
-    txt(x + w / 2, cy + 8, row.route, { size: 22, weight: 800, fill: BG, anchor: 'middle' }),
+    txt(x + w / 2, cy + 8, route, { size: 22, weight: 800, fill: BG, anchor: 'middle' }),
+    txt(x + w + 14, cy + 9, fit.text, { size: fit.size, weight: 700 }),
   ].join('');
+}
+
+/**
+ * Generic recap scorecard: three headline tiles over a per-line/route table.
+ * tiles:   [{ label, value, note? }]
+ * columns: [{ label, value: (row) => number|null, format: (v) => string, bar?, barOffset? }]
+ * rowLabel: async (x, cy, row, maxW) => svg
+ */
+async function renderScorecard({
+  title,
+  subtitle,
+  tiles,
+  firstColLabel,
+  columns,
+  rows,
+  rowLabel,
+  footer,
+  nameW = NAME_W,
+}) {
+  const gap = 24;
+  const tileW = (SIZE - PAD * 2 - gap * (tiles.length - 1)) / tiles.length;
+  const colX0 = PAD + nameW;
+  const colW = (SIZE - PAD - colX0) / columns.length;
+  const headerY = TABLE_TOP + 20;
+  const rowsTop = headerY + 24;
+  const rowH = Math.min(96, (SIZE - FOOTER_H - rowsTop) / Math.max(1, rows.length));
+  const valueSize = Math.min(28, Math.round(rowH * 0.42));
+  const header = (x, label) =>
+    txt(x, headerY, label.toUpperCase(), { size: 18, weight: 700, fill: SUBTEXT, spacing: 1.5 });
+
+  const parts = [
+    txt(PAD, 78, title, { size: 48, weight: 700 }),
+    txt(PAD, 122, subtitle, { size: 26, fill: SUBTEXT }),
+    ...tiles.map((t, i) => tile(PAD + i * (tileW + gap), tileW, t.label, t.value, t.note)),
+    header(PAD, firstColLabel),
+    ...columns.map((c, i) => header(colX0 + i * colW, c.label)),
+  ];
+
+  const maxOf = columns.map((c) => Math.max(0, ...rows.map((r) => c.value(r) || 0)));
+  const tableBottom = rowsTop + rows.length * rowH;
+  for (let j = 1; j < columns.length; j++) {
+    const x = colX0 + j * colW - COL_GUTTER / 2;
+    parts.push(
+      `<line x1="${x}" y1="${headerY - 22}" x2="${x}" y2="${tableBottom - 12}" stroke="${RULE}" stroke-width="2"/>`,
+    );
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const top = rowsTop + i * rowH;
+    const cy = top + rowH / 2;
+    parts.push(
+      `<line x1="${PAD}" y1="${top}" x2="${SIZE - PAD}" y2="${top}" stroke="${RULE}" stroke-width="2"/>`,
+      await rowLabel(PAD, cy, r, nameW - 20),
+    );
+    columns.forEach((c, j) => {
+      const v = c.value(r);
+      const x = colX0 + j * colW;
+      parts.push(
+        txt(x, cy + valueSize * 0.36, c.format(v), {
+          size: valueSize,
+          weight: 700,
+          fill: v ? TEXT : SUBTEXT,
+        }),
+      );
+      if (c.bar && v && maxOf[j] > 0) {
+        const offset = c.barOffset ?? 110;
+        const barMax = colW - offset - COL_GUTTER;
+        const w = Math.max(4, (v / maxOf[j]) * barMax);
+        parts.push(
+          `<rect x="${x + offset}" y="${cy - 5}" width="${w.toFixed(1)}" height="10" rx="4" fill="${BAR}" fill-opacity="0.8"/>`,
+        );
+      }
+    });
+  }
+  parts.push(txt(PAD, SIZE - 32, footer, { size: 19, fill: SUBTEXT }));
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}">
+    <rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>
+    ${parts.join('\n')}
+  </svg>`;
+  return sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
 }
 
 async function renderRecapSummary({
@@ -69,111 +156,49 @@ async function renderRecapSummary({
   const { current: cur, prior, rows } = summary;
   const vs = window === 'month' ? 'vs prior month' : 'vs prior week';
   const withVs = (d) => (d ? `${d} ${vs}` : null);
-  const title = `CTA ${kind === 'bus' ? 'buses' : 'trains'} · ${window === 'month' ? 'month' : 'week'} in review`;
+  const count = (v) => String(v ?? 0);
 
-  const tiles = [
-    [
-      'Bunches',
-      cur.bunches.toLocaleString('en-US'),
-      withVs(formatDelta(cur.bunches, prior.bunches)),
-    ],
-    ['Headway gaps', cur.gaps.toLocaleString('en-US'), withVs(formatDelta(cur.gaps, prior.gaps))],
-    [
-      'Trips cancelled',
-      cur.cancelRate == null ? '—' : formatPct(cur.cancelRate),
-      cur.cancelRate == null
-        ? 'No fully tracked days'
-        : withVs(formatDelta(cur.cancelRate, prior.cancelRate, { rate: true })),
-    ],
-  ];
-  const gap = 24;
-  const tileW = (SIZE - PAD * 2 - gap * 2) / 3;
-
-  const metrics = [
-    { key: 'bunches', label: 'Bunches', fmt: (v) => String(v) },
-    { key: 'gaps', label: 'Gaps', fmt: (v) => String(v) },
-    { key: 'cancelRate', label: 'Cancelled', fmt: (v) => (v == null ? '—' : formatPct(v)) },
-  ].filter((m) => m.key !== 'cancelRate' || cur.cancelRate != null);
-  const colX0 = PAD + NAME_W;
-  const colW = (SIZE - PAD - colX0) / metrics.length;
-  const headerY = TABLE_TOP + 20;
-  const rowsTop = headerY + 24;
-  const rowH = Math.min(96, (SIZE - FOOTER_H - rowsTop) / Math.max(1, rows.length));
-
-  const parts = [
-    txt(PAD, 78, title, { size: 48, weight: 700 }),
-    txt(PAD, 122, windowLabel, { size: 26, fill: SUBTEXT }),
-    ...tiles.map(([l, v, d], i) => tile(PAD + i * (tileW + gap), tileW, l, v, d)),
-    txt(PAD, headerY, kind === 'bus' ? 'MOST BUNCHES + GAPS' : 'LINE', {
-      size: 18,
-      weight: 700,
-      fill: SUBTEXT,
-      spacing: 1.5,
-    }),
-    ...metrics.map((m, i) =>
-      txt(colX0 + i * colW, headerY, m.label.toUpperCase(), {
-        size: 18,
-        weight: 700,
-        fill: SUBTEXT,
-        spacing: 1.5,
-      }),
-    ),
-  ];
-
-  const maxOf = Object.fromEntries(
-    metrics.map((m) => [m.key, Math.max(...rows.map((r) => r[m.key] || 0))]),
-  );
-  const tableBottom = rowsTop + rows.length * rowH;
-  for (let j = 1; j < metrics.length; j++) {
-    const x = colX0 + j * colW - COL_GUTTER / 2;
-    parts.push(
-      `<line x1="${x}" y1="${headerY - 22}" x2="${x}" y2="${tableBottom - 12}" stroke="${RULE}" stroke-width="2"/>`,
-    );
-  }
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    const top = rowsTop + i * rowH;
-    const cy = top + rowH / 2;
-    parts.push(
-      `<line x1="${PAD}" y1="${top}" x2="${SIZE - PAD}" y2="${top}" stroke="${RULE}" stroke-width="2"/>`,
-    );
-    parts.push(routeChip(kind, PAD, cy, r, { lineColors, formatRoute }));
-    if (kind === 'bus' && routeName) {
-      const shieldW = Math.max(SHIELD_W, 16 + r.route.length * 14);
-      const name = await fitText(routeName(r.route), NAME_W - shieldW - 34, 26, 20);
-      parts.push(txt(PAD + shieldW + 14, cy + 9, name.text, { size: name.size, weight: 700 }));
-    }
-    metrics.forEach((m, j) => {
-      const v = r[m.key];
-      const x = colX0 + j * colW;
-      const label = m.fmt(v);
-      parts.push(txt(x, cy + 10, label, { size: 28, weight: 700, fill: v ? TEXT : SUBTEXT }));
-      if (v && maxOf[m.key] > 0) {
-        const barMax = colW - 96 - COL_GUTTER;
-        const w = Math.max(4, (v / maxOf[m.key]) * barMax);
-        parts.push(
-          `<rect x="${x + 96}" y="${cy - 5}" width="${w.toFixed(1)}" height="10" rx="4" fill="${BAR}" fill-opacity="0.8"/>`,
-        );
-      }
-    });
-  }
-  parts.push(
-    txt(
-      PAD,
-      SIZE - 32,
-      'Bunches and gaps: only what the bot observed. Cancellations: CTA’s realtime feed.',
+  return renderScorecard({
+    title: `CTA ${kind === 'bus' ? 'buses' : 'trains'} · ${window === 'month' ? 'month' : 'week'} in review`,
+    subtitle: windowLabel,
+    tiles: [
       {
-        size: 19,
-        fill: SUBTEXT,
+        label: 'Bunches',
+        value: cur.bunches.toLocaleString('en-US'),
+        note: withVs(formatDelta(cur.bunches, prior.bunches)),
       },
-    ),
-  );
-
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}">
-    <rect width="${SIZE}" height="${SIZE}" fill="${BG}"/>
-    ${parts.join('\n')}
-  </svg>`;
-  return sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+      {
+        label: 'Headway gaps',
+        value: cur.gaps.toLocaleString('en-US'),
+        note: withVs(formatDelta(cur.gaps, prior.gaps)),
+      },
+      {
+        label: 'Trips cancelled',
+        value: cur.cancelRate == null ? '—' : formatPct(cur.cancelRate),
+        note:
+          cur.cancelRate == null
+            ? 'No fully tracked days'
+            : withVs(formatDelta(cur.cancelRate, prior.cancelRate, { rate: true })),
+      },
+    ],
+    firstColLabel: kind === 'bus' ? 'Most bunches + gaps' : 'Line',
+    columns: [
+      { label: 'Bunches', value: (r) => r.bunches, format: count, bar: true },
+      { label: 'Gaps', value: (r) => r.gaps, format: count, bar: true },
+      {
+        label: 'Cancelled',
+        value: (r) => r.cancelRate,
+        format: (v) => (v == null ? '—' : formatPct(v)),
+        bar: true,
+      },
+    ].filter((c) => c.label !== 'Cancelled' || cur.cancelRate != null),
+    rows,
+    rowLabel: (x, cy, r, maxW) =>
+      kind === 'bus'
+        ? busChip(x, cy, r.route, routeName ? routeName(r.route) : '', maxW)
+        : lineChip(x, cy, lineColors[r.route], formatRoute(r.route), maxW),
+    footer: 'Bunches and gaps: only what the bot observed. Cancellations: CTA’s realtime feed.',
+  });
 }
 
-module.exports = { renderRecapSummary };
+module.exports = { renderRecapSummary, renderScorecard, lineChip };

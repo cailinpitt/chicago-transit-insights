@@ -348,8 +348,16 @@ the notable (≥ threshold) ones as incidents.
 ## Phase 5 — recap (built)
 
 The weekly/monthly performance digest, the Metra analog of the CTA bus/train recaps.
-`src/metra/recap.js` (pure) + `bin/metra/recap.js` + `src/map/metra/recapChart.js`,
-posted to **@metrainsights** (`loginMetra`, the analytics account — not the alerts one).
+`src/metra/recap.js` (pure) + `bin/metra/recap.js` + `src/map/metra/{recapSummary,recapChart}.js`,
+posted to **@metrainsights** (`loginMetra`, the analytics account — not the alerts one)
+as a thread, like the CTA recaps:
+
+1. **Summary** — scorecard image (on-time %, trips cancelled, trips 15+ min late, each vs
+   the prior window; every line, least on time first) and the worst line per measure.
+2. **On time by line** — the zoomed-axis bar chart.
+3. **Late trains** — counts by lateness band and the worst trips. `delayMin` is recorded
+   once per trip when it's first flagged, so it's a floor ("87+ min"), not the peak.
+4. **Cancellations** — confirmed by Metra vs inferred (scheduled but not seen), by line.
 
 Because Metra is timetabled, the rider-facing number is schedule adherence:
 
@@ -402,9 +410,10 @@ monthly (1st), mirroring bus-/train-recap — see `cron/crontab.txt`.
 - `src/metra/delays.js` — delay = predicted − scheduled; threshold filter.
 - `src/metra/schedule.js` — service-day resolution + scheduled-departure lookup + `tripKey`.
 - `bin/metra/cancellations.js` — combined cancellation + delay hourly rollup (cron).
-- `src/metra/recap.js` — pure recap aggregation (reliability %, per-line, post/alt text).
+- `src/metra/recap.js` — pure recap aggregation (reliability %, per-line, thread post/alt text).
+- `src/map/metra/recapSummary.js` — summary scorecard (shared renderer in `src/map/recapSummary.js`).
 - `src/map/metra/recapChart.js` — per-line reliability bar chart (zoomed axis).
-- `bin/metra/recap.js` — weekly/monthly recap render + post to `loginMetra` (cron).
+- `bin/metra/recap.js` — weekly/monthly recap thread render + post to `loginMetra` (cron).
 - `src/metra/data/{metraLines,metraStations}.json` — generated geometry (committed).
 - `scripts/fetch-metra-gtfs.js` — schedule index + geometry builder.
 - `scripts/observeMetra.js` — live position/trip-update poller.

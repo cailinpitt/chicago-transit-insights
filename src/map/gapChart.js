@@ -29,7 +29,7 @@ function renderGapChart({
   totalGaps,
   formatRoute = null,
 }) {
-  const title = kind === 'train' ? '⏰ Headway gaps by line' : '⏰ Headway gaps by route';
+  const title = kind === 'train' ? 'Headway gaps by line' : 'Headway gaps by route';
   const label = windowLabel || WINDOW_LABELS[window] || window;
   const subtitle = `${totalGaps} gap${totalGaps === 1 ? '' : 's'}, ${label}`;
 
