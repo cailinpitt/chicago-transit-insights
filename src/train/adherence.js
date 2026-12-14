@@ -6,6 +6,7 @@
 
 const { railStopsForTrip, railDeviationMin } = require('../shared/gtfs');
 const { getVehicleTrip, serviceSecondsOfDay } = require('../shared/ctaRtStore');
+const { MAX_EARLY_SEC } = require('../shared/trainDelays');
 
 function trainScheduleDeviationMin(
   train,
@@ -16,7 +17,9 @@ function trainScheduleDeviationMin(
   try {
     const trip = getTrip({ kind: 'train', vehicleId: train.rn, route: train.line, now });
     if (!trip) return null;
-    return railDeviationMin(getStops(trip.tripId), train, serviceSecondsOfDay(now));
+    const dev = railDeviationMin(getStops(trip.tripId), train, serviceSecondsOfDay(now));
+    // Far "early" means CTA tagged the run with a later trip (trainDelays.js).
+    return dev != null && dev < -MAX_EARLY_SEC / 60 ? null : dev;
   } catch (e) {
     console.warn(`train adherence unavailable: ${e.message}`);
     return null;

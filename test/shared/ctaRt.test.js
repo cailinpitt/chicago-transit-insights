@@ -86,6 +86,10 @@ test('parses real CTA trip updates, including cancellations and detours', () => 
   assert.equal(detour.scheduleRelationship, 'SCHEDULED');
 
   assert.equal(live.hasPredictions, true);
+  // Next and last predicted stops (L on-time performance); none on a cancellation.
+  assert.deepEqual(live.nextStop, { stopId: '30006', timeMs: 1796414174000 });
+  assert.equal(live.finalStop.stopId != null && live.finalStop.timeMs > live.nextStop.timeMs, true);
+  assert.equal(trainCx.nextStop, null);
 });
 
 test('nonProtobufError flags CTA XML error bodies served as HTTP 200', () => {

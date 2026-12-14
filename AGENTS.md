@@ -199,6 +199,7 @@ Four cases (pulse-first/CTA-first/pulse-only/CTA-only) detailed in
 | Bus / Train API | `src/bus/api.js`, `src/train/api.js` |
 | Metra API / feed decode | `src/metra/api.js` (GTFS-rt protobuf), `scripts/observeMetra.js` |
 | Service-cut heads-up | `src/train/serviceCuts.js`, `runServiceCuts` in `bin/train/pulse.js`, `scripts/review-service-cuts.js`, `sched_service_dates` in `scripts/fetch-gtfs.js` |
+| L on-time performance (record-only) | `src/shared/trainDelays.js`, called from `scripts/observeCtaRt.js`; `cta_train_delays`; `railStopTimes` in `src/shared/gtfs.js` |
 | CTA GTFS-rt (cancellations, trip binding) | `src/shared/{gtfsRt,ctaRt,ctaRtStore}.js`, `scripts/observeCtaRt.js`, `sched_trips` in `scripts/fetch-gtfs.js` |
 | Metra schedule index + line/station geometry | `scripts/fetch-metra-gtfs.js`, `src/metra/data/*` |
 | Metra line metadata | `src/metra/lines.js` |

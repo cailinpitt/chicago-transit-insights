@@ -153,6 +153,32 @@ https://transitdata.transitchicago.com/GtfsRealtime/ServiceAlerts.pb?key=…   (
 - **Train schedule adherence**: train gap and bunching posts tag runs "(4 min
   late)" from the run's `trip_id` (`cta_vehicle_trips`) and that trip's stop
   curve (`sched_rail_stops`). `src/train/adherence.js`; docs/BUNCHING.md.
+  Runs reading more than 10 min early are left untagged (see wrong trip tags
+  below).
+- **L on-time performance** (trains, **record-only** since 2026-12-13).
+  `observe-cta-rt` turns each poll's train trip updates into delays
+  (`src/shared/trainDelays.js`):
+  - **Delay:** predicted arrival at the train's next stop minus that stop's
+    scheduled time on its trip (`sched_rail_stops.stop_id`; a loop trip that
+    calls twice at a stop matches the nearer call). Trip updates carry
+    predicted times only, no `delay` field. Only trips a vehicle is running
+    now count; a trip update alone can be a future block trip.
+  - **Final delay:** the forecast at the trip's last stop, kept from the
+    latest poll that included it. With ≤ 3 stops to go it stands in for the
+    actual arrival.
+  - **Storage:** one row per trip in `cta_train_delays` (samples, sum, max,
+    first, last and final delay; 400-day rolloff).
+  - **On time:** finished between 1 min early and 5 min late.
+  - **Wrong trip tags:** CTA sometimes tags a train with a later trip than it
+    is running. On 2026-12-13 an Orange train finishing a round trip at Midway
+    was tagged with the trip that had started 10 min earlier, so it read 48 min
+    early. L trains don't run more than ~5 min early, so samples (and post
+    adherence tags) more than 10 min early are dropped. A train tagged with an
+    *earlier* trip reads as late and can't be told apart from a genuinely late
+    one, so the late tail is noisy. CTA also runs the L by headway, so read
+    on-time share as a trend.
+  - **Exposed:** Grafana only (`train_on_time_share_today` and friends,
+    docs/MONITORING.md). Recaps and the site wait on a week or two of data.
 - **Weekly/monthly recaps** (bus + train): a third post in the recap thread,
   after the gap-chart reply, gives trips CTA cancelled as a share of trips
   scheduled (`src/shared/cancellationRecap.js`).

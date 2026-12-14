@@ -305,10 +305,12 @@ function writeScheduleDb({
       end_sec INTEGER
     );
     -- Rail trips' scheduled stop curves, keyed by trip_id (the realtime feed
-    -- binds each train run to one): train schedule adherence.
+    -- binds each train run to one): train schedule adherence, and stop_id for
+    -- matching trip-update predictions (src/shared/trainDelays.js).
     CREATE TABLE sched_rail_stops (
       trip_id TEXT NOT NULL,
       seq INTEGER NOT NULL,
+      stop_id TEXT,
       lat REAL NOT NULL,
       lon REAL NOT NULL,
       sched_sec INTEGER NOT NULL,
@@ -367,7 +369,7 @@ function writeScheduleDb({
     }
   })();
   const insertRail = db.prepare(
-    'INSERT OR REPLACE INTO sched_rail_stops (trip_id, seq, lat, lon, sched_sec) VALUES (?, ?, ?, ?, ?)',
+    'INSERT OR REPLACE INTO sched_rail_stops (trip_id, seq, stop_id, lat, lon, sched_sec) VALUES (?, ?, ?, ?, ?, ?)',
   );
   let railRows = 0;
   db.transaction(() => {
@@ -377,7 +379,7 @@ function writeScheduleDb({
         const lat = parseFloat(stop?.stop_lat);
         const lon = parseFloat(stop?.stop_lon);
         if (st.schedSec == null || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-        insertRail.run(tripId, st.seq, lat, lon, st.schedSec);
+        insertRail.run(tripId, st.seq, st.stopId, lat, lon, st.schedSec);
         railRows++;
       }
     }

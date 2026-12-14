@@ -437,6 +437,30 @@ function db() {
       polls INTEGER NOT NULL
     );
 
+    -- L on-time performance (src/shared/trainDelays.js, record-only): one row
+    -- per train trip, delays in seconds vs its schedule from CTA's trip-update
+    -- predictions. final_delay_sec = latest forecast at the trip's last stop,
+    -- taken with final_stops_left stops to go. 400-day rolloff.
+    CREATE TABLE IF NOT EXISTS cta_train_delays (
+      service_date TEXT NOT NULL,
+      trip_id TEXT NOT NULL,
+      route TEXT NOT NULL,
+      direction_id INTEGER,
+      run TEXT,
+      sched_start_sec INTEGER,
+      sched_end_sec INTEGER,
+      first_ts INTEGER NOT NULL,
+      last_ts INTEGER NOT NULL,
+      samples INTEGER NOT NULL,
+      sum_delay_sec INTEGER NOT NULL,
+      max_delay_sec INTEGER NOT NULL,
+      first_delay_sec INTEGER NOT NULL,
+      last_delay_sec INTEGER NOT NULL,
+      final_delay_sec INTEGER,
+      final_stops_left INTEGER,
+      PRIMARY KEY (service_date, trip_id)
+    );
+
     -- One row per observe-cta-rt tick: feed health and agreement with the
     -- Tracker snapshot of the same moment (export-metrics). 7-day rolloff.
     CREATE TABLE IF NOT EXISTS cta_rt_polls (
@@ -767,6 +791,9 @@ function rolloffOld(now = Date.now()) {
   db()
     .prepare('DELETE FROM ghost_evaluations WHERE ts < ?')
     .run(now - 60 * DAY_MS);
+  db()
+    .prepare('DELETE FROM cta_train_delays WHERE last_ts < ?')
+    .run(now - 400 * DAY_MS);
 }
 
 // Health history writers (docs/MONITORING.md). Never throw: a monitoring write

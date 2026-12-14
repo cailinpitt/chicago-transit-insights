@@ -51,3 +51,14 @@ test('trainScheduleDeviationMin joins the run to its trip, else null', () => {
   assert.equal(trainScheduleDeviationMin(train, now, { ...deps, getTrip: () => null }), null);
   assert.equal(trainScheduleDeviationMin({ ...train, rn: null }, now, deps), null);
 });
+
+test('trainScheduleDeviationMin: far early reads as a wrong trip tag → null', () => {
+  const train = { line: 'brn', rn: '401', ...mid, heading: 0 };
+  const deps = { getTrip: () => ({ tripId: 'T' }), getStops: () => roundTrip };
+  // Mid-way north is scheduled 12:10: at 11:58 that's 12 min early.
+  assert.equal(
+    trainScheduleDeviationMin(train, Date.parse('2026-12-04T11:58:00-06:00'), deps),
+    null,
+  );
+  near(trainScheduleDeviationMin(train, Date.parse('2026-12-04T12:02:00-06:00'), deps), -8);
+});

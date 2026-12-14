@@ -16,7 +16,8 @@ const TICKS_PER_RUN = 2;
 async function defaultTick() {
   const { getCtaVehiclePositions, getCtaTripUpdates } = require('../src/shared/ctaRt');
   const { recordCtaRtPoll, readTrackerSnapshot } = require('../src/shared/ctaRtStore');
-  const { schedTrip } = require('../src/shared/gtfs');
+  const { schedTrip, railStopTimes } = require('../src/shared/gtfs');
+  const { trainDelaySamples, recordTrainDelays } = require('../src/shared/trainDelays');
 
   // The cancellations live in TripUpdates; a vehicle-feed failure only costs
   // revocation checks and the agreement row for this tick.
@@ -32,8 +33,17 @@ async function defaultTick() {
     { now, feedTs: headerTs, vehicles, tripUpdates, tracker: readTrackerSnapshot(now) },
     { resolveTrip: schedTrip },
   );
+  let delays = 0;
+  try {
+    delays = recordTrainDelays(
+      trainDelaySamples({ tripUpdates, vehicles, stopTimes: railStopTimes }),
+      now,
+    );
+  } catch (e) {
+    console.warn(`observe-cta-rt: train delays failed: ${e.message}`);
+  }
   console.log(
-    `observe-cta-rt: ${vehicles.length} vehicles, ${tripUpdates.length} trip updates, ${canceled} canceled, ${revoked} revoked`,
+    `observe-cta-rt: ${vehicles.length} vehicles, ${tripUpdates.length} trip updates, ${canceled} canceled, ${revoked} revoked, ${delays} train delays`,
   );
 }
 

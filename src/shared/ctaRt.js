@@ -73,6 +73,19 @@ function parseVehicle(entity) {
   };
 }
 
+// Predicted time (ms) of one stop_time_update; protobufjs defaults absent
+// fields, so require them on the wire.
+function stopTimeMs(stu) {
+  for (const ev of [stu?.arrival, stu?.departure])
+    if (ev && Object.hasOwn(ev, 'time')) return secondsToMs(longToNum(ev.time));
+  return null;
+}
+
+function predictedStop(stu) {
+  const timeMs = stopTimeMs(stu);
+  return stu?.stopId && timeMs ? { stopId: String(stu.stopId), timeMs } : null;
+}
+
 function parseTripUpdate(entity) {
   const tu = entity?.tripUpdate;
   if (!tu?.trip) return null;
@@ -82,6 +95,8 @@ function parseTripUpdate(entity) {
     vehicleId: tu.vehicle?.id ?? null,
     hasPredictions: stus.some((s) => s.arrival?.time != null || s.departure?.time != null),
     stopUpdates: stus.length,
+    nextStop: predictedStop(stus[0]),
+    finalStop: predictedStop(stus[stus.length - 1]),
     ts: secondsToMs(longToNum(tu.timestamp)),
   };
 }

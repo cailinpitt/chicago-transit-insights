@@ -755,6 +755,33 @@ const MAX_HEADING_DIFF_DEG = 90;
 // One rail trip's scheduled stop curve [{ lat, lon, schedSec }], or null when
 // the schedule DB predates sched_rail_stops or lacks the trip.
 let _railStopsStmt;
+let _railStopTimesStmt;
+// A rail trip's scheduled stop times by GTFS stop_id ({ byStop: Map stopId →
+// [sched_sec…] (a loop trip can call at a stop twice), firstSec, lastSec,
+// lastStopId }), or null. Null too for a schedule DB built before stop_id.
+function railStopTimes(tripId) {
+  const db = schedDb();
+  if (!db || tripId == null) return null;
+  if (_railStopTimesStmt === undefined) {
+    try {
+      _railStopTimesStmt = db.prepare(
+        'SELECT stop_id AS stopId, sched_sec AS schedSec FROM sched_rail_stops WHERE trip_id = ? ORDER BY seq',
+      );
+    } catch {
+      _railStopTimesStmt = null;
+    }
+  }
+  const rows = _railStopTimesStmt?.all(String(tripId)) ?? [];
+  if (rows.length < 2 || rows.some((r) => r.stopId == null)) return null;
+  const byStop = new Map();
+  for (const r of rows) {
+    if (!byStop.has(r.stopId)) byStop.set(r.stopId, []);
+    byStop.get(r.stopId).push(r.schedSec);
+  }
+  const last = rows[rows.length - 1];
+  return { byStop, firstSec: rows[0].schedSec, lastSec: last.schedSec, lastStopId: last.stopId };
+}
+
 function railStopsForTrip(tripId) {
   const db = schedDb();
   if (!db || tripId == null) return null;
@@ -858,6 +885,7 @@ module.exports = {
   loadIndex,
   scheduleDeviationMin,
   railStopsForTrip,
+  railStopTimes,
   segmentProjections,
   railDeviationMin,
   schedTrip,

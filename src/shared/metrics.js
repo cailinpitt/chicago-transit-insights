@@ -204,6 +204,25 @@ function ctaRtMetrics(db, now) {
       out.push(point('ghost_cancellation_backed_drops_24h', r.candidates, { kind: r.kind }));
     }
   }
+  // L on-time performance (record-only), today's service date.
+  if (tableExists(db, 'cta_train_delays')) {
+    const { chicagoServiceDate } = require('./ctaRtStore');
+    const { summarizeTrainDelays } = require('./trainDelays');
+    const min = (sec) => (sec == null ? null : sec / 60);
+    for (const s of summarizeTrainDelays({ serviceDate: chicagoServiceDate(now), now }, { db })) {
+      const labels = { line: s.line, name: routeName('train', s.line) };
+      out.push(point('train_delay_running', s.running, labels));
+      if (s.runningMedianDelaySec != null)
+        out.push(point('train_delay_running_median_minutes', min(s.runningMedianDelaySec), labels));
+      out.push(point('train_trips_finished_today', s.finished, labels));
+      if (s.onTimeShare != null)
+        out.push(point('train_on_time_share_today', s.onTimeShare, labels));
+      if (s.finishedMedianDelaySec != null)
+        out.push(
+          point('train_finished_median_delay_minutes_today', min(s.finishedMedianDelaySec), labels),
+        );
+    }
+  }
   // Service-cut heads-up episodes.
   if (tableExists(db, 'service_cuts')) {
     for (const r of db
