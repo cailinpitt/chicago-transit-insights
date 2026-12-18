@@ -38,8 +38,8 @@ const {
 } = require('../../src/metra/delays');
 const {
   scheduledDeparturesInWindow,
+  resolveTripInstance,
   chicagoDateStr,
-  chicagoMidnightMs,
   tripKey,
 } = require('../../src/metra/schedule');
 const { getMetraAlerts } = require('../../src/metra/api');
@@ -55,7 +55,12 @@ const {
   getMetraLatestPredictions,
   getMetraSnapshotTimestamps,
 } = require('../../src/shared/observations');
-const { recordDisruption, getMetraRecordedTripIds } = require('../../src/shared/history');
+const {
+  recordDisruption,
+  getMetraRecordedTripIds,
+  getMetraInferredCancellations,
+  retractMetraEvent,
+} = require('../../src/shared/history');
 const { formatTimeCT } = require('../../src/shared/format');
 
 const DRY_RUN = process.env.METRA_DRY_RUN === '1' || process.argv.includes('--dry-run');
@@ -65,6 +70,12 @@ const DRY_RUN = process.env.METRA_DRY_RUN === '1' || process.argv.includes('--dr
 const ROLLUP_WINDOW_MS = 70 * 60 * 1000;
 const DAY_LOOKBACK_MS = 20 * 60 * 60 * 1000; // "ran at all today" / schedule span
 const GRACE_MS = 15 * 60 * 1000;
+const TIME_BASE = 'noon-12h';
+// How long after being recorded a "not seen" can still be disproved by the train
+// turning up.
+const RECHECK_MS = 12 * 60 * 60 * 1000;
+// Sightings later than this past departure belong to some other run.
+const RUN_SPAN_MS = 6 * 60 * 60 * 1000;
 
 function loadIndex() {
   try {
@@ -93,6 +104,9 @@ function toDisruption(event, index) {
     scheduledDepLabel: depLabel(event.scheduledDepMs),
     headsign: event.headsign ?? null,
     origin,
+    // Times count from noon minus 12h. Rows without this predate that fix
+    // (bin/backfill-metra-event-times.js).
+    timeBase: TIME_BASE,
   };
   if (event.source === 'delay') {
     evidence.delaySec = event.delaySec ?? null;
@@ -248,6 +262,64 @@ function buildRollupPosts(confirmed, inferred, delays) {
   return posts;
 }
 
+// One event per train per service day.
+const eventKey = (serviceDate, tripId) => `${serviceDate}|${tripKey(tripId)}`;
+
+// Merge a raw realtime event ({tripId, route, …}) with the static schedule record
+// of the run it's about; the raw fields (e.g. delaySec) win. Falls back to the
+// raw event alone.
+function enrichEvent(raw, index, now) {
+  const serviceDate = raw.serviceDate || raw.startDate;
+  const base = resolveTripInstance(index, raw.tripId, { startDate: serviceDate, targetMs: now });
+  return base ? { ...base, ...raw } : { ...raw, serviceDate: serviceDate || chicagoDateStr(now) };
+}
+
+// Resolver for computeMaxDelays: the scheduled arrival a prediction is measured
+// against, on the service day the prediction belongs to.
+function scheduledArrivalResolver(index) {
+  return (tripId, stopId, row) => {
+    const run = resolveTripInstance(index, tripId, {
+      startDate: row.startDate,
+      stopId,
+      targetMs: row.predictedArr * 1000,
+    });
+    return run ? { arrSec: run.scheduledMs / 1000, serviceDate: run.serviceDate } : null;
+  };
+}
+
+// Drop events already recorded for the same train and service day. A retracted
+// "not seen" stays retracted, but doesn't block a later confirmed cancellation.
+function unrecorded(events, sources) {
+  const byDate = new Map();
+  const seen = new Set();
+  return events.filter((e) => {
+    if (!byDate.has(e.serviceDate)) {
+      byDate.set(
+        e.serviceDate,
+        new Set([...getMetraRecordedTripIds(e.serviceDate, sources)].map(tripKey)),
+      );
+    }
+    const key = eventKey(e.serviceDate, e.tripId);
+    if (byDate.get(e.serviceDate).has(tripKey(e.tripId)) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// "Not seen" rows the train has since disproved: it reported a delay, a position
+// or a prediction for that run after all.
+function disprovedInferred({ rows, delays, seenBetween }) {
+  const delayed = new Set(delays.map((d) => eventKey(d.serviceDate, d.tripId)));
+  return rows.filter(
+    (r) =>
+      delayed.has(eventKey(r.serviceDate, r.tripId)) ||
+      (r.scheduledDepTs != null &&
+        seenBetween(r.scheduledDepTs - GRACE_MS, r.scheduledDepTs + RUN_SPAN_MS).has(
+          tripKey(r.tripId),
+        )),
+  );
+}
+
 async function fetchAlertCoveredTripIds() {
   try {
     const alerts = await getMetraAlerts();
@@ -273,28 +345,14 @@ async function main() {
     return;
   }
 
-  // Schedule: every trip whose departure lands across the service day, mapped by
-  // trip_id (enriches confirmed cancellations); the recent slice is the inferred
-  // candidate pool.
-  const allTrips = scheduledDeparturesInWindow(
+  // The inferred-cancellation candidate pool: recent scheduled departures.
+  const candidateTrips = scheduledDeparturesInWindow(
     index,
-    now - DAY_LOOKBACK_MS,
-    now + 2 * 60 * 60 * 1000,
+    now - ROLLUP_WINDOW_MS - GRACE_MS,
+    now,
     now,
   );
-  // Keyed by the suffix-agnostic trip key so realtime ids (which carry a
-  // different service suffix than the static index) resolve to their schedule.
-  const tripByKey = new Map(allTrips.map((t) => [tripKey(t.tripId), t]));
-  const candidateTrips = allTrips.filter(
-    (t) => t.scheduledDepMs >= now - ROLLUP_WINDOW_MS - GRACE_MS,
-  );
-  // Merge a raw realtime event ({tripId, route, …}) with its static schedule
-  // record (headsign, scheduled departure, origin/dest, direction) via the trip
-  // key; the raw fields (e.g. delaySec) win. Falls back to the raw event alone.
-  const enrich = (raw) => {
-    const base = tripByKey.get(tripKey(raw.tripId));
-    return base ? { ...base, ...raw } : { serviceDate: chicagoDateStr(now), ...raw };
-  };
+  const enrich = (raw) => enrichEvent(raw, index, now);
 
   // Confirmed cancellations Metra flagged in the window, enriched from the index.
   const canceledTrips = getMetraCanceledTrips(now - ROLLUP_WINDOW_MS).map(enrich);
@@ -324,40 +382,31 @@ async function main() {
   });
 
   // Delays: trains that hit 15+ min late this hour. Metra's feed delay field is
-  // always 0, so we compute delay = predicted − scheduled ourselves. The resolver
-  // maps a realtime (trip, stop) to its scheduled arrival POSIX via the static
-  // index (trip matched suffix-agnostically; stop by id; serviceDate → midnight).
-  const scheduledArrFor = (rtTripId, stopId) => {
-    const rec = tripByKey.get(tripKey(rtTripId));
-    if (!rec) return null;
-    const staticTrip = index.trips[rec.tripId];
-    const st = staticTrip?.stop_times?.find((s) => s.stop_id === stopId);
-    if (st?.arrival == null) return null;
-    return chicagoMidnightMs(rec.serviceDate) / 1000 + st.arrival;
-  };
+  // always 0, so we compute delay = predicted − scheduled ourselves.
   const maxDelays = computeMaxDelays(
     getMetraLatestPredictions(now - ROLLUP_WINDOW_MS),
-    scheduledArrFor,
+    scheduledArrivalResolver(index),
   );
-  const delaysDetected = significantDelays(maxDelays);
+  const delaysDetected = significantDelays(maxDelays).map(enrich);
 
-  // Dedup against what's already been recorded for the relevant service dates, so
-  // an event logged on an earlier hourly run isn't recorded or counted twice.
+  // Dedup against what's already been recorded for each event's own service date,
+  // so an event logged on an earlier hourly run isn't recorded or counted twice.
   // Cancellations and delays dedup against their own source buckets.
-  const serviceDates = new Set(
-    candidateTrips.map((t) => t.serviceDate).concat(chicagoDateStr(now)),
-  );
-  const recordedKeys = (sources) => {
-    const set = new Set();
-    for (const d of serviceDates)
-      for (const id of getMetraRecordedTripIds(d, sources)) set.add(tripKey(id));
-    return set;
-  };
-  const recordedCx = recordedKeys(['cancellation', 'cancellation-inferred']);
-  const recordedDelay = recordedKeys(['delay']);
-  const newConfirmed = confirmed.filter((t) => !recordedCx.has(tripKey(t.tripId)));
-  const newInferred = inferred.filter((t) => !recordedCx.has(tripKey(t.tripId)));
-  const newDelays = delaysDetected.filter((d) => !recordedDelay.has(tripKey(d.tripId))).map(enrich);
+  const cancelSources = ['cancellation', 'cancellation-inferred'];
+  const newConfirmed = unrecorded(confirmed, cancelSources);
+  const newInferred = unrecorded(inferred, [...cancelSources, 'cancellation-inferred-retracted']);
+  const newDelays = unrecorded(delaysDetected, ['delay']);
+
+  const disproved = disprovedInferred({
+    rows: getMetraInferredCancellations(now - RECHECK_MS),
+    delays: delaysDetected,
+    seenBetween: (from, to) =>
+      keys([...getMetraObservedTripIds(from, to), ...getMetraLivePredictionTripIds(from, to)]),
+  });
+  for (const r of disproved) {
+    console.log(`  retracting "not seen" for ${r.tripId} on ${r.serviceDate}: the train ran`);
+    if (!DRY_RUN) retractMetraEvent(r.id);
+  }
 
   console.log(
     `metra service rollup: ${newConfirmed.length} confirmed, ${newInferred.length} inferred, ${newDelays.length} delayed (≥${DELAY_THRESHOLD_SEC / 60}min) (feed ${feedHealthy ? 'healthy' : 'STALE'})`,
@@ -408,4 +457,14 @@ if (require.main === module) {
   runBin(main);
 }
 
-module.exports = { buildRollupPosts, renderBullets, buildDelayPosts, packSection, toDisruption };
+module.exports = {
+  buildRollupPosts,
+  renderBullets,
+  buildDelayPosts,
+  packSection,
+  toDisruption,
+  enrichEvent,
+  scheduledArrivalResolver,
+  unrecorded,
+  disprovedInferred,
+};

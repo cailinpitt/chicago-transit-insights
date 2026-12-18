@@ -172,3 +172,71 @@ test('accessibility export reports archive launch date before retention cutoff',
     cleanup();
   }
 });
+
+const ctaElevator = (headline, shortDescription, trainLines) =>
+  toCtaOutageRows([
+    { id: '1', impact: 'Elevator Status', headline, shortDescription, trainLines, busRoutes: [] },
+  ])[0];
+
+test('CTA station comes from the headline, not another station in the description', () => {
+  const row = ctaElevator(
+    'Elevator at Damen Temporarily Out-of-Service',
+    'The Kimball-bound platform elevator at Damen (Brown Line) is temporarily out-of-service.',
+    ['brn'],
+  );
+  assert.equal(row.stationName, 'Damen');
+  assert.equal(row.stationSlug, 'damen-brown');
+  assert.deepEqual(row.lines, ['brn']);
+});
+
+test('same-named CTA stations stay distinct by line and branch', () => {
+  const slug = (name, line, lines) =>
+    ctaElevator(
+      `Elevator at ${name} Temporarily Out-of-Service`,
+      `The elevator at ${name} (${line}) is temporarily out-of-service.`,
+      lines,
+    ).stationSlug;
+  assert.equal(slug('Pulaski', 'Green Line', ['g']), 'pulaski-green');
+  assert.equal(slug('Pulaski', 'Pink Line', ['pink']), 'pulaski-pink');
+  assert.equal(slug('Western', "Blue Line O'Hare Branch", ['blue']), 'western-blue-o-hare-branch');
+  assert.equal(slug('47th', 'Red Line', ['red']), '47th-red');
+});
+
+test('an ambiguous CTA station gets no slug rather than an arbitrary one', () => {
+  const row = ctaElevator(
+    'Elevator at Western Temporarily Out-of-Service',
+    'The elevator at Western is temporarily out-of-service.',
+    ['blue'],
+  );
+  assert.equal(row.stationName, 'Western');
+  assert.equal(row.stationSlug, null);
+  assert.deepEqual(row.lines, ['blue']);
+});
+
+test('Metra station ignores the alternates riders are told to use', () => {
+  const station = (header, description) =>
+    toMetraOutageRows([
+      { id: '1', header, description, effect: 'ACCESSIBILITY_ISSUE', informedEntities: [] },
+    ])[0].stationName;
+  assert.equal(
+    station(
+      'UPN Kenosha Elevator Out of Service',
+      'Customers can use Winthrop Harbor as an alternate station.',
+    ),
+    'Kenosha',
+  );
+  assert.equal(
+    station(
+      'The Harvey elevator is out of service. Customers can use 147th Street/Sibley or Calumet as alternate boarding stations.',
+      null,
+    ),
+    'Harvey',
+  );
+  assert.equal(
+    station(
+      'ME The Van Buren Street Michigan elevator is out of service.',
+      'Customers can use Museum Campus/11th St or McCormick Place.',
+    ),
+    'Van Buren St.',
+  );
+});

@@ -121,8 +121,9 @@ function recordMetraTripUpdates(tripUpdates, now = Date.now()) {
     const stmt = getDb().prepare(`
       INSERT INTO metra_trip_updates
         (ts, trip_id, route, label, schedule_relationship, stop_id, stop_sequence,
-         stop_schedule_relationship, predicted_arr, predicted_dep, delay_sec, vehicle_ts)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         stop_schedule_relationship, predicted_arr, predicted_dep, delay_sec, vehicle_ts,
+         start_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const tx = getDb().transaction((items) => {
       for (const tu of items) {
@@ -144,6 +145,7 @@ function recordMetraTripUpdates(tripUpdates, now = Date.now()) {
             Number.isFinite(s?.departureTime) ? s.departureTime : null,
             Number.isFinite(s?.delay) ? s.delay : null,
             Number.isFinite(tu.timestamp) ? tu.timestamp : null,
+            tu.startDate ? String(tu.startDate) : null,
           );
         }
       }
@@ -163,7 +165,7 @@ function recordMetraTripUpdates(tripUpdates, now = Date.now()) {
 function getMetraCanceledTrips(sinceTs) {
   return getDb()
     .prepare(`
-    SELECT DISTINCT trip_id AS tripId, route
+    SELECT DISTINCT trip_id AS tripId, route, start_date AS startDate
     FROM metra_trip_updates
     WHERE schedule_relationship = 'CANCELED' AND ts >= ? AND trip_id IS NOT NULL
   `)
@@ -172,27 +174,27 @@ function getMetraCanceledTrips(sinceTs) {
 
 // Set of trip_ids that had at least one real vehicle position since `sinceTs` —
 // "this train actually ran" (used to clear inferred-cancellation candidates).
-function getMetraObservedTripIds(sinceTs) {
+function getMetraObservedTripIds(sinceTs, untilTs = Number.MAX_SAFE_INTEGER) {
   const rows = getDb()
     .prepare(`
     SELECT DISTINCT trip_id FROM observations
-    WHERE kind = 'metra' AND trip_id IS NOT NULL AND ts >= ?
+    WHERE kind = 'metra' AND trip_id IS NOT NULL AND ts >= ? AND ts <= ?
   `)
-    .all(sinceTs);
+    .all(sinceTs, untilTs);
   return new Set(rows.map((r) => r.trip_id));
 }
 
 // Set of trip_ids producing real (non-NO_DATA) live predictions since `sinceTs` —
 // a trip with a concrete predicted arrival/departure is running, so it's not a
 // ghost even if no position row landed under its trip_id.
-function getMetraLivePredictionTripIds(sinceTs) {
+function getMetraLivePredictionTripIds(sinceTs, untilTs = Number.MAX_SAFE_INTEGER) {
   const rows = getDb()
     .prepare(`
     SELECT DISTINCT trip_id FROM metra_trip_updates
-    WHERE trip_id IS NOT NULL AND ts >= ?
+    WHERE trip_id IS NOT NULL AND ts >= ? AND ts <= ?
       AND (predicted_arr IS NOT NULL OR predicted_dep IS NOT NULL)
   `)
-    .all(sinceTs);
+    .all(sinceTs, untilTs);
   return new Set(rows.map((r) => r.trip_id));
 }
 
@@ -204,10 +206,11 @@ function getMetraLivePredictionTripIds(sinceTs) {
 function getMetraLatestPredictions(sinceTs) {
   return getDb()
     .prepare(`
-    SELECT trip_id AS tripId, route, stop_id AS stopId, predicted_arr AS predictedArr, MAX(ts) AS ts
+    SELECT trip_id AS tripId, route, stop_id AS stopId, predicted_arr AS predictedArr,
+           start_date AS startDate, MAX(ts) AS ts
     FROM metra_trip_updates
     WHERE ts >= ? AND trip_id IS NOT NULL AND stop_id IS NOT NULL AND predicted_arr IS NOT NULL
-    GROUP BY trip_id, stop_id
+    GROUP BY trip_id, stop_id, start_date
   `)
     .all(sinceTs);
 }

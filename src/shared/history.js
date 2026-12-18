@@ -286,7 +286,8 @@ function db() {
       predicted_arr INTEGER,
       predicted_dep INTEGER,
       delay_sec INTEGER,
-      vehicle_ts INTEGER
+      vehicle_ts INTEGER,
+      start_date TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_metra_tu_trip_ts
       ON metra_trip_updates(trip_id, ts);
@@ -538,6 +539,11 @@ function db() {
     ['approaching', 'INTEGER'],
   ]) {
     if (!obsCols.includes(name)) _db.exec(`ALTER TABLE observations ADD COLUMN ${name} ${type}`);
+  }
+  // GTFS-rt TripDescriptor.start_date: which service day a prediction is about.
+  const tripUpdateCols = _db.prepare('PRAGMA table_info(metra_trip_updates)').all();
+  if (!tripUpdateCols.some((c) => c.name === 'start_date')) {
+    _db.exec('ALTER TABLE metra_trip_updates ADD COLUMN start_date TEXT');
   }
   const alertCols = _db
     .prepare('PRAGMA table_info(alert_posts)')
@@ -1722,6 +1728,30 @@ function getMetraRecordedTripIds(serviceDate, sources = ['cancellation', 'cancel
   return new Set(rows.map((r) => r.tripId).filter(Boolean));
 }
 
+// Take a Metra event out of the export and recaps without deleting it: the
+// source gets a '-retracted' suffix, which no reader of real events selects.
+function retractMetraEvent(id) {
+  db()
+    .prepare(`
+    UPDATE disruption_events SET source = source || '-retracted'
+    WHERE id = ? AND kind = 'metra' AND source NOT LIKE '%-retracted'
+  `)
+    .run(id);
+}
+
+// Inferred ("not seen") cancellations recorded since `sinceTs` that still stand.
+function getMetraInferredCancellations(sinceTs) {
+  return db()
+    .prepare(`
+    SELECT id, json_extract(evidence, '$.tripId') AS tripId,
+           json_extract(evidence, '$.serviceDate') AS serviceDate,
+           json_extract(evidence, '$.scheduledDepTs') AS scheduledDepTs
+    FROM disruption_events
+    WHERE kind = 'metra' AND source = 'cancellation-inferred' AND ts >= ?
+  `)
+    .all(sinceTs);
+}
+
 // All Metra disruption_events in [since, until) — the recap substrate. Returns
 // rows with the evidence JSON parsed (delayMin/headsign/scheduledDepLabel/…). The
 // 90-day rolloff on disruption_events means this works for both the weekly and
@@ -1731,6 +1761,7 @@ function getMetraDisruptions(since, until) {
     .prepare(`
     SELECT ts, line, source, evidence FROM disruption_events
     WHERE kind = 'metra' AND ts >= ? AND ts < ?
+      AND source IN ('cancellation', 'cancellation-inferred', 'delay')
   `)
     .all(since, until);
   return rows.map((r) => {
@@ -2547,6 +2578,8 @@ module.exports = {
   listIncidentUpdatesByDisruption,
   hourBucketTs,
   getMetraRecordedTripIds,
+  getMetraInferredCancellations,
+  retractMetraEvent,
   getMetraDisruptions,
   getRecentPulsePost,
   getRecentPulsePostsAll,

@@ -15,7 +15,7 @@
 // Pure: the index + `now` are injected, like src/metra/schedule.js. No feed, no DB.
 
 const { ALL_LINES } = require('./lines');
-const { chicagoMidnightMs, candidateServiceDates, activeServiceIds } = require('./schedule');
+const { serviceDayStartMs, candidateServiceDates, activeServiceIds } = require('./schedule');
 
 // Cancellation/annulment language. A significant alert that matches NONE of these
 // (e.g. a qualified delay) is not a cancellation and is never finite-tracked here.
@@ -87,7 +87,7 @@ function resolveScheduledTrip(index, route, trainNumber, now) {
   const matches = [];
   for (const dateStr of candidateServiceDates(now)) {
     const active = activeServiceIds(index, dateStr);
-    const midnight = chicagoMidnightMs(dateStr);
+    const dayStart = serviceDayStartMs(dateStr);
     for (const [tripId, trip] of Object.entries(index.trips || {})) {
       if (trip.route_id !== route) continue;
       if (runNumberFromTripId(tripId) !== trainNumber) continue;
@@ -102,8 +102,8 @@ function resolveScheduledTrip(index, route, trainNumber, now) {
         tripId,
         route,
         serviceDate: dateStr,
-        scheduledDepMs: midnight + depSec * 1000,
-        scheduledArrMs: midnight + arrSec * 1000,
+        scheduledDepMs: dayStart + depSec * 1000,
+        scheduledArrMs: dayStart + arrSec * 1000,
         originStopId: stops[0].stop_id,
         origin: index.stops?.[stops[0].stop_id]?.name || null,
         headsign: trip.headsign || null,

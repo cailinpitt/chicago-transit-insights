@@ -133,6 +133,10 @@ Brief list; deeper rationale in the linked deep-dives.
   (`getMetraRecordedTripIds`); the same `trip_id` repeats every weekday, so
   dropping the date scope would suppress today's cancellation because last
   week's was recorded.
+- **Metra stop times count from noon − 12h, not midnight** — use
+  `serviceDayStartMs` / `resolveTripInstance` (`src/metra/schedule.js`). Readers of
+  Metra `disruption_events` must select sources explicitly: `-retracted` rows stay
+  in the table.
 - **Metra trip_id suffix mismatch + delay field is always 0.** The realtime feed
   and static index agree on route+run+version but DIFFER in the trailing service
   suffix (`_A` static vs `_B` realtime) — any static↔realtime trip_id match MUST
@@ -237,6 +241,7 @@ single-file constants — search the relevant `src/{bus,train}/<feature>.js`.
 | Roundup scoring | `bin/incident-roundup.js` | `WINDOW_MS = 30 min`, `SCORE_THRESHOLD = 1.75`, per-source persistence bonus capped at +0.5 |
 | Loop trunk override scope | `src/train/speedmap.js` | `LOOP_TRUNK_LINES = {brn, org, pink, p}` |
 | History rolloff | `src/shared/history.js` | `ROLLOFF_DAYS = 90` |
+| Accessibility retention | `src/shared/history.js` | stored 400d (`ACCESSIBILITY_RETENTION_MS`); export window 180d |
 | Observation hot window | `src/shared/positionsArchive.js` | `HOT_WINDOW_DAYS = 14`; older days archived, then deleted |
 | GTFS staleness | `src/shared/gtfs.js` | `STALE_FATAL_MS = 7d` |
 
