@@ -6,7 +6,11 @@ const DB_PATH =
   process.env.HISTORY_DB_PATH || Path.join(__dirname, '..', '..', 'state', 'history.sqlite');
 const ROLLOFF_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Window the public accessibility export publishes (bin/export-accessibility.js).
 const ACCESSIBILITY_ROLLOFF_MS = 180 * DAY_MS;
+// How long restored outages stay in the DB. Longer than the export window so a
+// year-in-review can still read a full year; changing it publishes nothing new.
+const ACCESSIBILITY_RETENTION_MS = 400 * DAY_MS;
 const ACCESSIBILITY_CLEAR_TICKS = 3;
 
 let _db = null;
@@ -774,7 +778,7 @@ function rolloffOld(now = Date.now()) {
     .run(now - 7 * DAY_MS);
   db()
     .prepare('DELETE FROM accessibility_outages WHERE active = 0 AND restored_ts < ?')
-    .run(now - ACCESSIBILITY_ROLLOFF_MS);
+    .run(now - ACCESSIBILITY_RETENTION_MS);
   // Health history (docs/MONITORING.md): only the trailing day is reported.
   db()
     .prepare('DELETE FROM post_attempts WHERE ts < ?')
@@ -2534,6 +2538,7 @@ module.exports = {
   ALERT_CLEAR_TICKS,
   ACCESSIBILITY_CLEAR_TICKS,
   ACCESSIBILITY_ROLLOFF_MS,
+  ACCESSIBILITY_RETENTION_MS,
   recordDisruption,
   findUnresolvedDisruptions,
   recordIncidentUpdate,
