@@ -14,6 +14,7 @@ const { getLatestTrainPositions } = require('../../src/shared/liveSnapshots');
 const { buildLinePolyline } = require('../../src/train/speedmap');
 const trainLines = require('../../src/train/data/trainLines.json');
 const { detectCrossLineBunches, groupByLine } = require('../../src/train/crossBunching');
+const { recentlyReported } = require('../../src/train/bunching');
 const { getRecentTrainPositions } = require('../../src/shared/observations');
 const { haversineFt } = require('../../src/shared/geo');
 const stations = require('../../src/train/data/trainStations.json');
@@ -115,7 +116,7 @@ function recordSkip(cluster, placeKey, suppressed) {
 
 async function main() {
   setup();
-  const trains = getLatestTrainPositions();
+  const trains = recentlyReported(getLatestTrainPositions());
   console.log(`Got ${trains.length} trains`);
 
   const stoppedRns = stoppedRunsFrom(getRecentTrainPositions(Date.now() - WINDOW_MS));

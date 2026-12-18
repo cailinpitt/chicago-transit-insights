@@ -4,6 +4,16 @@ const { buildLinePolyline, snapToLine } = require('./speedmap');
 const TRAIN_BUNCHING_FT = 2000; // ~0.38 mi
 const MIN_DISTANCE_FT = 200; // closer = same station / API glitch
 const MAX_HEADING_DIFF_DEG = 60;
+const MAX_POSITION_AGE_MS = 3 * 60 * 1000;
+
+// Train Tracker can keep listing a train with an old position, which reads as a
+// bunch with whatever is near that spot now. Gap detection keeps those trains,
+// since removing a stopped one would open a gap that isn't there.
+function recentlyReported(trains, now = Date.now()) {
+  return trains.filter(
+    (t) => !Number.isFinite(t.predictedAt) || now - t.predictedAt <= MAX_POSITION_AGE_MS,
+  );
+}
 
 function headingDiff(a, b) {
   const d = Math.abs(a - b) % 360;
@@ -175,6 +185,8 @@ module.exports = {
   detectAllTrainBunching,
   computeTrainGapBehind,
   assignTrainNumbers,
+  recentlyReported,
+  MAX_POSITION_AGE_MS,
   TRAIN_BUNCHING_FT,
   MIN_DISTANCE_FT,
 };

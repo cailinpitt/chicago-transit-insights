@@ -4,6 +4,7 @@ const {
   detectTrainBunching,
   TRAIN_BUNCHING_FT,
   MIN_DISTANCE_FT,
+  recentlyReported,
 } = require('../../src/train/bunching');
 const { train, straightLine, pointAtFt } = require('../helpers');
 
@@ -165,4 +166,17 @@ test('assignTrainNumbers: numbers by cluster (track) order, keyed on rn', () => 
   assert.equal(labels.get('406'), 1);
   assert.equal(labels.get('413'), 2);
   assert.equal(labels.get('420'), 3);
+});
+
+test('recentlyReported drops trains whose position is old', () => {
+  const now = 1_781_000_000_000;
+  const trains = [
+    { rn: 'fresh', predictedAt: now - 30_000 },
+    { rn: 'old', predictedAt: now - 5 * 60_000 },
+    { rn: 'unstamped', predictedAt: null },
+  ];
+  assert.deepEqual(
+    recentlyReported(trains, now).map((t) => t.rn),
+    ['fresh', 'unstamped'],
+  );
 });

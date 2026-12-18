@@ -9,6 +9,7 @@ const {
   detectAllTrainBunching,
   computeTrainGapBehind,
   assignTrainNumbers,
+  recentlyReported,
 } = require('../../src/train/bunching');
 const { buildLinePolyline } = require('../../src/train/speedmap');
 const { expectedTrainTripMinutes } = require('../../src/shared/gtfs');
@@ -34,7 +35,7 @@ const TRAIN_BUNCHING_DAILY_CAP = 2;
 async function main() {
   setup();
 
-  const trains = getLatestTrainPositions();
+  const trains = recentlyReported(getLatestTrainPositions());
   console.log(`Got ${trains.length} trains`);
 
   const bunches = detectAllTrainBunching(trains, trainLines);
