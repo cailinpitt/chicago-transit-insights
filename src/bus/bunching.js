@@ -1,4 +1,4 @@
-const { haversineFt } = require('../shared/geo');
+const { haversineFt, terminalZoneFt } = require('../shared/geo');
 
 const BUNCHING_THRESHOLD_FT = 800; // ~2.5 Chicago city blocks
 const STALE_MS = 3 * 60 * 1000;
@@ -117,6 +117,23 @@ function findParkedBusVids(
   return parked;
 }
 
+// Buses waiting at either end of a pattern are a layover, not a bunch. Returns
+// why the cluster is at a terminal, or null when it is out on the route.
+// `stop` is the stop nearest the cluster's midpoint.
+function terminalReason(cluster, pattern, stop) {
+  const stops = pattern.points.filter((p) => p.type === 'S' && p.stopName);
+  const zoneFt = terminalZoneFt(pattern.lengthFt);
+  if (stop && (stop === stops[0] || stop === stops[stops.length - 1])) {
+    return `nearest stop "${stop.stopName}" is a terminal`;
+  }
+  const first = cluster.vehicles[0];
+  const last = cluster.vehicles[cluster.vehicles.length - 1];
+  if (first.pdist < zoneFt) return `within ${Math.round(zoneFt)}ft of start terminal`;
+  if (pattern.lengthFt - last.pdist < zoneFt)
+    return `within ${Math.round(zoneFt)}ft of end terminal`;
+  return null;
+}
+
 // The rider-facing cost of a bunch is the gap it leaves behind it. Find the
 // nearest bus following the bunch on the same pattern and report how far back
 // it is (and, if a scheduled trip time is known, roughly how long until it
@@ -155,6 +172,7 @@ module.exports = {
   computeGapBehind,
   assignBusNumbers,
   findParkedBusVids,
+  terminalReason,
   BUNCHING_THRESHOLD_FT,
   PARKED_WINDOW_MS,
 };

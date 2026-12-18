@@ -10,6 +10,7 @@ const {
   computeGapBehind,
   assignBusNumbers,
   findParkedBusVids,
+  terminalReason,
   PARKED_WINDOW_MS,
 } = require('../../src/bus/bunching');
 const { expectedTripMinutes, scheduleDeviationMin } = require('../../src/shared/gtfs');
@@ -27,7 +28,6 @@ const { captureBunchingVideo } = require('../../src/bus/bunchingVideo');
 const { loginBus, postWithImage, postWithVideo, postText } = require('../../src/bus/bluesky');
 const { isOnCooldown } = require('../../src/shared/state');
 const { commitAndPost } = require('../../src/shared/postDetection');
-const { terminalZoneFt: terminalZoneFor } = require('../../src/shared/geo');
 const history = require('../../src/shared/history');
 const { setup, writeDryRunAsset, runBin } = require('../../src/shared/runBin');
 const {
@@ -105,20 +105,8 @@ async function main() {
     const lastBus = candidate.vehicles[candidate.vehicles.length - 1];
     const midPdist = (firstBus.pdist + lastBus.pdist) / 2;
     const stop = findNearestStop(candidatePattern, midPdist);
-    const stops = candidatePattern.points.filter((p) => p.type === 'S' && p.stopName);
-
-    const terminalZoneFt = terminalZoneFor(candidatePattern.lengthFt);
-    const isAtStartTerminalStop = stop === stops[0];
-    const isAtEndTerminalStop = stop === stops[stops.length - 1];
-    const inStartZone = firstBus.pdist < terminalZoneFt;
-    const inEndZone = candidatePattern.lengthFt - lastBus.pdist < terminalZoneFt;
-    if (isAtStartTerminalStop || isAtEndTerminalStop || inStartZone || inEndZone) {
-      const reason =
-        isAtStartTerminalStop || isAtEndTerminalStop
-          ? `nearest stop "${stop.stopName}" is a terminal`
-          : inStartZone
-            ? `within ${Math.round(terminalZoneFt)}ft of start terminal`
-            : `within ${Math.round(terminalZoneFt)}ft of end terminal`;
+    const reason = terminalReason(candidate, candidatePattern, stop);
+    if (reason) {
       console.log(`  skip pid ${candidate.pid}: ${reason}`);
       continue;
     }

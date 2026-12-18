@@ -143,9 +143,11 @@ async function sendPost(
   return { url: postUrl(result), uri: result.uri, cid: result.cid };
 }
 
-async function postWithImage(agent, text, imageBuffer, altText, replyRef = null) {
+// `facets` overrides the default link detection for posts that link elsewhere.
+async function postWithImage(agent, text, imageBuffer, altText, replyRef = null, options = {}) {
   return sendPost(agent, text, {
     replyRef,
+    ...(options.facets && { buildFacets: () => options.facets }),
     buildEmbed: async () => {
       const upload = await agent.uploadBlob(imageBuffer, { encoding: 'image/jpeg' });
       return {
@@ -235,8 +237,11 @@ async function postWithVideo(agent, text, videoBuffer, altText, replyRef = null)
   });
 }
 
-async function postText(agent, text, replyRef = null) {
-  return sendPost(agent, text, { replyRef });
+async function postText(agent, text, replyRef = null, options = {}) {
+  return sendPost(agent, text, {
+    replyRef,
+    ...(options.facets && { buildFacets: () => options.facets }),
+  });
 }
 
 // Post text that contains a URL, with an explicit external-link embed so the
@@ -364,10 +369,11 @@ async function resolveReplyRef(agent, parentUri) {
 
 // Quote-post `quoted` ({uri, cid}) with the given text, optionally threaded
 // under `replyRef`. Mirrors postText/postWithImage return shape.
-async function postQuote(agent, text, quoted, replyRef = null) {
+async function postQuote(agent, text, quoted, replyRef = null, options = {}) {
   return sendPost(agent, text, {
     replyRef,
-    buildFacets: null, // quote posts never carried link facets
+    // Quote posts carry no link facets unless the caller passes them.
+    buildFacets: options.facets ? () => options.facets : null,
     buildEmbed: async () => ({
       $type: 'app.bsky.embed.record',
       record: { uri: quoted.uri, cid: quoted.cid },

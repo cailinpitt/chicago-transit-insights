@@ -365,3 +365,16 @@ Replies, in order: where trains bunched (every station with a bunch, top station
 Issues and PRs welcome at [github.com/cailinpitt/cta-insights](https://github.com/cailinpitt/cta-insights).
 
 CTA Bus and Train Tracker data © Chicago Transit Authority. Base maps © Mapbox, © OpenStreetMap contributors.
+
+## Year in review inputs
+
+The web repo's `/2026-wrapped` page reads three files these scripts write into `chicago-transit-alerts/scripts/wrapped/`. None of them post anything.
+
+```sh
+node scripts/wrapped/positions-stats.js          # speeds and trip counts
+npm run wrapped:bunching-posts                   # bunches the bots posted, each counted once
+npm run wrapped:bunching-positions               # every bunch in the position archive (needs CTA_BUS_KEY)
+npm run wrapped:generate                         # page data
+(cd ../chicago-transit-alerts && npm run wrapped:cards)
+npm run wrapped:thread                           # dry run of the three threads
+```
